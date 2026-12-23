@@ -22,6 +22,23 @@ index 572f0e7390..db36af8f98 100755
  check_lib ole32    "windows.h objbase.h"  CoTaskMemFree        -lole32
  check_lib shell32  "windows.h shellapi.h" CommandLineToArgvW   -lshell32
  check_lib psapi    "windows.h psapi.h"    GetProcessMemoryInfo -lpsapi
+diff --git a/libavutil/file_open.c b/libavutil/file_open.c
+index 121a562fcb..f66f48a610 100644
+--- a/libavutil/file_open.c
++++ b/libavutil/file_open.c
+@@ -46,9 +46,9 @@ static int win32_open(const char *filename_utf8, int oflag, int pmode)
+     wchar_t *filename_w;
+ 
+     /* convert UTF-8 to wide chars */
+-    if (get_extended_win32_path(filename_utf8, &filename_w))
+-        return -1;
+-    if (!filename_w)
++    /* Dusk: if the path can't be converted (on Windows 9x the conversion
++     * itself can fail), still try it as an ANSI path. */
++    if (get_extended_win32_path(filename_utf8, &filename_w) || !filename_w)
+         goto fallback;
+ 
+     fd = _wsopen(filename_w, oflag, SH_DENYNO, pmode);
 diff --git a/libavutil/random_seed.c b/libavutil/random_seed.c
 index e08ab7b12e..79e18dd35a 100644
 --- a/libavutil/random_seed.c

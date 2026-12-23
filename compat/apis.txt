@@ -346,3 +346,5 @@ user32     CreateDialogParamW          u
 user32     LoadStringW                 u
 user32     InsertMenuItemW             u
 shell32    SHGetFolderPathW            F
+kernel32   MultiByteToWideChar         F
+kernel32   WideCharToMultiByte         F
