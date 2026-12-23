@@ -1,0 +1,8 @@
+/build/
+/lavfilters/
+/thirdparty/
+/compat/out/
+/compat/out.old/
+/include-w9x/case/
+/test/media/
+/ffbuild.log

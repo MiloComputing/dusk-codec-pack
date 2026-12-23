@@ -1,0 +1,10 @@
+#!/bin/bash
+# i686 MinGW wrapper for Windows 9x targets: link the w9xcompat import libraries first.
+here=$(cd "$(dirname "$0")" && pwd)
+link=1
+for a in "$@"; do case "$a" in -c|-E|-S|-M|-MM) link=0;; esac; done
+# -fno-ipa-icf: GCC's identical-code folding can merge functions with different
+# calling conventions on i686 (seen in Darkside).
+extra=(-fno-ipa-icf -Wno-error=format)
+[ $link = 1 ] && [ -z "$W9X_NOCOMPAT" ] && extra+=(-L"$here/../compat/out/lib")
+exec /usr/bin/i686-w64-mingw32-gcc-posix "$@" "${extra[@]}"

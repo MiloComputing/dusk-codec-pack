@@ -1,0 +1,1677 @@
+diff --git a/common/DSUtilLite/CueSheet.cpp b/common/DSUtilLite/CueSheet.cpp
+index b54ab388..91c6d703 100644
+--- a/common/DSUtilLite/CueSheet.cpp
++++ b/common/DSUtilLite/CueSheet.cpp
+@@ -92,7 +92,7 @@ static REFERENCE_TIME ParseCueIndex(string line, int &index)
+     int m, s, f, ret;
+     ret = sscanf_s(GetCueParam(line).c_str(), "%d %d:%d:%d", &index, &m, &s, &f);
+     if (ret == 4)
+-        return (m * 60i64 + s) * 10000000i64 + (f * 10000000i64 / 75);
++        return (m * 60LL + s) * 10000000LL + (f * 10000000LL / 75);
+ 
+     index = -1;
+     return 0;
+diff --git a/common/DSUtilLite/DShowUtil.cpp b/common/DSUtilLite/DShowUtil.cpp
+index 80910827..4ce26c62 100644
+--- a/common/DSUtilLite/DShowUtil.cpp
++++ b/common/DSUtilLite/DShowUtil.cpp
+@@ -50,6 +50,7 @@ void SetThreadName(DWORD dwThreadID, LPCSTR szThreadName)
+     info.dwThreadID = dwThreadID;
+     info.dwFlags = 0;
+ 
++#ifdef _MSC_VER
+     __try
+     {
+         RaiseException(MS_VC_EXCEPTION, 0, sizeof(info) / sizeof(ULONG_PTR), (ULONG_PTR *)&info);
+@@ -57,6 +58,11 @@ void SetThreadName(DWORD dwThreadID, LPCSTR szThreadName)
+     __except (EXCEPTION_EXECUTE_HANDLER)
+     {
+     }
++#else
++    /* MinGW has no SEH here; only raise it when a debugger will catch it. */
++    if (IsDebuggerPresent())
++        RaiseException(MS_VC_EXCEPTION, 0, sizeof(info) / sizeof(ULONG_PTR), (ULONG_PTR *)&info);
++#endif
+ }
+ 
+ #ifdef DEBUG
+diff --git a/common/DSUtilLite/DeCSS/CSSauth.cpp b/common/DSUtilLite/DeCSS/CSSauth.cpp
+index 16e8213c..e7127872 100644
+--- a/common/DSUtilLite/DeCSS/CSSauth.cpp
++++ b/common/DSUtilLite/DeCSS/CSSauth.cpp
+@@ -97,12 +97,12 @@ static void CSSgenbits(unsigned char *output, int len, unsigned char const *s)
+     } while (--len > 0);
+ }
+ 
+-unsigned char CSSsecret[];
+-unsigned char CSSvarients[];
+-unsigned char CSStable0[];
+-unsigned char CSStable1[];
+-unsigned char CSStable2[];
+-unsigned char CSStable3[];
++extern unsigned char CSSsecret[];
++extern unsigned char CSSvarients[];
++extern unsigned char CSStable0[];
++extern unsigned char CSStable1[];
++extern unsigned char CSStable2[];
++extern unsigned char CSStable3[];
+ 
+ static void CSSengine(int varient, unsigned char const *input, unsigned char *output)
+ {
+diff --git a/common/DSUtilLite/DeCSS/DeCSSInputPin.cpp b/common/DSUtilLite/DeCSS/DeCSSInputPin.cpp
+index d26c1c63..c432a274 100644
+--- a/common/DSUtilLite/DeCSS/DeCSSInputPin.cpp
++++ b/common/DSUtilLite/DeCSS/DeCSSInputPin.cpp
+@@ -385,17 +385,17 @@ STDMETHODIMP CDeCSSTransformInputPin::NonDelegatingQueryInterface(REFIID riid, v
+ {
+     CheckPointer(ppv, E_POINTER);
+ 
+-    return QI(IKsPropertySet) __super::NonDelegatingQueryInterface(riid, ppv);
++    return QI(IKsPropertySet) CTransformInputPin::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ STDMETHODIMP CDeCSSTransformInputPin::Receive(IMediaSample *pSample)
+ {
+     Decrypt(pSample);
+-    return __super::Receive(pSample);
++    return CTransformInputPin::Receive(pSample);
+ }
+ 
+ HRESULT CDeCSSTransformInputPin::SetMediaType(const CMediaType *pmt)
+ {
+     SetCSSMediaType(pmt);
+-    return __super::SetMediaType(pmt);
++    return CTransformInputPin::SetMediaType(pmt);
+ }
+diff --git a/common/DSUtilLite/H264Nalu.cpp b/common/DSUtilLite/H264Nalu.cpp
+index 595906a0..6608b7ff 100644
+--- a/common/DSUtilLite/H264Nalu.cpp
++++ b/common/DSUtilLite/H264Nalu.cpp
+@@ -40,12 +40,9 @@ void CH264Nalu::SetBuffer(const BYTE *pBuffer, size_t nSize, int nNALSize)
+ 
+ bool CH264Nalu::MoveToNextAnnexBStartcode()
+ {
+-    if (m_nSize < 4)
+-        goto notfound;
++    size_t nBuffEnd = m_nSize >= 4 ? m_nSize - 4 : 0;
+ 
+-    size_t nBuffEnd = m_nSize - 4;
+-
+-    for (size_t i = m_nCurPos; i <= nBuffEnd; i++)
++    for (size_t i = m_nCurPos; m_nSize >= 4 && i <= nBuffEnd; i++)
+     {
+         if ((*((DWORD *)(m_pBuffer + i)) & 0x00FFFFFF) == 0x00010000)
+         {
+@@ -55,7 +52,6 @@ bool CH264Nalu::MoveToNextAnnexBStartcode()
+         }
+     }
+ 
+-notfound:
+     m_nCurPos = m_nSize;
+     return false;
+ }
+diff --git a/common/DSUtilLite/MediaSampleSideData.cpp b/common/DSUtilLite/MediaSampleSideData.cpp
+index 0ef97f1f..39854e16 100644
+--- a/common/DSUtilLite/MediaSampleSideData.cpp
++++ b/common/DSUtilLite/MediaSampleSideData.cpp
+@@ -42,7 +42,7 @@ STDMETHODIMP CMediaSampleSideData::QueryInterface(REFIID riid, __deref_out void
+     }
+     else
+     {
+-        return __super::QueryInterface(riid, ppv);
++        return CMediaSample::QueryInterface(riid, ppv);
+     }
+ }
+ 
+diff --git a/common/DSUtilLite/rand_sse.h b/common/DSUtilLite/rand_sse.h
+index 1df065a7..e70326b7 100644
+--- a/common/DSUtilLite/rand_sse.h
++++ b/common/DSUtilLite/rand_sse.h
+@@ -1,6 +1,27 @@
+ // Based on rand_sse at
+ // http://software.intel.com/en-us/articles/fast-random-number-generator-on-the-intel-pentiumr-4-processor/
+ 
++#if defined(__GNUC__) && !defined(__SSE2__)
++/* Dusk (Pentium III build): same four LCGs in plain C; the SSE2 version
++   below would run on CPUs without SSE2. */
++static unsigned int cur_seed_c[4];
++
++static void srand_sse(unsigned int seed)
++{
++    cur_seed_c[0] = seed + 1; cur_seed_c[1] = seed; cur_seed_c[2] = seed + 1; cur_seed_c[3] = seed;
++}
++
++static inline void rand_sse(int *result)
++{
++    static const unsigned int mult[4] = {214013, 17405, 214013, 69069};
++    static const unsigned int gadd[4] = {2531011, 10395331, 13737667, 1};
++    for (int i = 0; i < 4; i++)
++    {
++        cur_seed_c[i] = cur_seed_c[i] * mult[i] + gadd[i];
++        result[i] = (int)((cur_seed_c[i] >> 16) & 0x7FFF);
++    }
++}
++#else
+ #include <emmintrin.h>
+ 
+ __declspec(align(16)) static __m128i cur_seed;
+@@ -45,3 +66,4 @@ inline void rand_sse(int *result)
+ 
+     return;
+ }
++#endif
+diff --git a/common/baseclasses/amfilter.cpp b/common/baseclasses/amfilter.cpp
+index 4ca354f7..6341b484 100644
+--- a/common/baseclasses/amfilter.cpp
++++ b/common/baseclasses/amfilter.cpp
+@@ -3769,7 +3769,7 @@ STDMETHODIMP CMediaSample::GetProperties(DWORD cbProperties, __out_bcount(cbProp
+         CheckPointer(pbProperties, E_POINTER);
+         //  Return generic stuff up to the length
+         AM_SAMPLE2_PROPERTIES Props;
+-        Props.cbData = min(cbProperties, sizeof(Props));
++        Props.cbData = min<DWORD>(cbProperties, sizeof(Props));
+         Props.dwSampleFlags = m_dwFlags & ~Sample_MediaTimeValid;
+         Props.dwTypeSpecificFlags = m_dwTypeSpecificFlags;
+         Props.pbBuffer = m_pBuffer;
+diff --git a/common/baseclasses/arithutil.cpp b/common/baseclasses/arithutil.cpp
+index 2f9dc356..c97f979c 100644
+--- a/common/baseclasses/arithutil.cpp
++++ b/common/baseclasses/arithutil.cpp
+@@ -17,7 +17,7 @@
+ // Enlarged integer divide - 64-bits / 32-bits > 32-bits
+ //
+ 
+-#ifndef _X86_
++#if !defined(_X86_) || !defined(_MSC_VER)
+ 
+ #define LLtoU64(x) (*(unsigned __int64 *)(void *)(&(x)))
+ 
+diff --git a/common/baseclasses/dllentry.cpp b/common/baseclasses/dllentry.cpp
+index 4c549fe7..e7139117 100644
+--- a/common/baseclasses/dllentry.cpp
++++ b/common/baseclasses/dllentry.cpp
+@@ -275,7 +275,9 @@ extern "C" DECLSPEC_NOINLINE BOOL WINAPI DllEntryPoint(HINSTANCE hInstance, ULON
+     if (ulReason == DLL_PROCESS_ATTACH)
+     {
+         // Must happen before any other code is executed.  Thankfully - it's re-entrant
++#ifdef _MSC_VER
+         __security_init_cookie();
++#endif
+     }
+     return _DllEntryPoint(hInstance, ulReason, pv);
+ }
+diff --git a/common/baseclasses/dxmperf.h b/common/baseclasses/dxmperf.h
+index 4f3820b6..8a4d94c7 100644
+--- a/common/baseclasses/dxmperf.h
++++ b/common/baseclasses/dxmperf.h
+@@ -19,7 +19,7 @@ extern "C" unsigned __int64 __getReg(int whichReg);
+ 
+ inline ULONGLONG _RDTSC(void)
+ {
+-#ifdef _X86_
++#if defined(_X86_) && defined(_MSC_VER)
+     LARGE_INTEGER li;
+     __asm {
+         _emit   0x0F
+diff --git a/common/baseclasses/refclock.h b/common/baseclasses/refclock.h
+index dacc0223..1105df9f 100644
+--- a/common/baseclasses/refclock.h
++++ b/common/baseclasses/refclock.h
+@@ -172,7 +172,7 @@ class CBaseReferenceClock
+   protected:
+     CAMSchedule *m_pSchedule;
+ 
+-    void Restart(IN REFERENCE_TIME rtMinTime = 0I64);
++    void Restart(IN REFERENCE_TIME rtMinTime = 0LL);
+ };
+ 
+ #endif
+diff --git a/common/baseclasses/winctrl.cpp b/common/baseclasses/winctrl.cpp
+index 2e1c2f35..895179a4 100644
+--- a/common/baseclasses/winctrl.cpp
++++ b/common/baseclasses/winctrl.cpp
+@@ -1226,7 +1226,7 @@ STDMETHODIMP CBaseControlVideo::GetVideoPaletteEntries(long StartIndex, long Ent
+     // Correct the number we can retrieve
+ 
+     LONG Available = (LONG)pHeader->biClrUsed - StartIndex;
+-    *pRetrieved = max(0, min(Available, Entries));
++    *pRetrieved = max<LONG>(0, min<LONG>(Available, Entries));
+     if (*pRetrieved == 0)
+     {
+         return S_FALSE;
+diff --git a/common/baseclasses/wxutil.cpp b/common/baseclasses/wxutil.cpp
+index ef388b7f..a0a367b6 100644
+--- a/common/baseclasses/wxutil.cpp
++++ b/common/baseclasses/wxutil.cpp
+@@ -387,7 +387,7 @@ void *__stdcall memmoveInternal(void *dst, const void *src, size_t count)
+ {
+     void *ret = dst;
+ 
+-#ifdef _X86_
++#if defined(_X86_) && defined(_MSC_VER)
+     if (dst <= src || (char *)dst >= ((char *)src + count))
+     {
+ 
+diff --git a/common/baseclasses/wxutil.h b/common/baseclasses/wxutil.h
+index 760c3448..1c79caed 100644
+--- a/common/baseclasses/wxutil.h
++++ b/common/baseclasses/wxutil.h
+@@ -348,7 +348,7 @@ extern "C" void *__stdcall memmoveInternal(void *, const void *, size_t);
+ 
+ inline void *__cdecl memchrInternal(const void *buf, int chr, size_t cnt)
+ {
+-#ifdef _X86_
++#if defined(_X86_) && defined(_MSC_VER)
+     void *pRet = NULL;
+ 
+     _asm {
+diff --git a/common/includes/moreuuids.h b/common/includes/moreuuids.h
+index df71c4db..b62a890f 100644
+--- a/common/includes/moreuuids.h
++++ b/common/includes/moreuuids.h
+@@ -303,7 +303,7 @@ struct WAVEFORMATEXPS2 : public WAVEFORMATEX
+ {
+     DWORD dwInterleave;
+ 
+-    struct WAVEFORMATEXPS2()
++    WAVEFORMATEXPS2()
+     {
+         memset(this, 0, sizeof(*this));
+         cbSize = sizeof(WAVEFORMATEXPS2) - sizeof(WAVEFORMATEX);
+@@ -1377,7 +1377,7 @@ struct WAVEFORMATEX_HDMV_LPCM : public WAVEFORMATEX
+ {
+     BYTE channel_conf;
+ 
+-    struct WAVEFORMATEX_HDMV_LPCM()
++    WAVEFORMATEX_HDMV_LPCM()
+     {
+         memset(this, 0, sizeof(*this));
+         cbSize = sizeof(WAVEFORMATEX_HDMV_LPCM) - sizeof(WAVEFORMATEX);
+@@ -1395,7 +1395,7 @@ struct WAVEFORMATEXFFMPEG
+     int nCodecId;
+     WAVEFORMATEX wfex;
+ 
+-    struct WAVEFORMATEXFFMPEG()
++    WAVEFORMATEXFFMPEG()
+     {
+         nCodecId = 0;
+     }
+diff --git a/decoder/LAVAudio/AudioSettingsProp.cpp b/decoder/LAVAudio/AudioSettingsProp.cpp
+index a9d7195a..d5432af3 100644
+--- a/decoder/LAVAudio/AudioSettingsProp.cpp
++++ b/decoder/LAVAudio/AudioSettingsProp.cpp
+@@ -423,7 +423,7 @@ INT_PTR CLAVAudioSettingsProp::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM wPa
+         break;
+     }
+     // Let the parent class handle the message.
+-    return __super::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
++    return CBaseDSPropPage::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////////////////////////////////
+@@ -721,7 +721,7 @@ INT_PTR CLAVAudioMixingProp::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM wPara
+         break;
+     }
+     // Let the parent class handle the message.
+-    return __super::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
++    return CBaseDSPropPage::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////////////////////////////////
+@@ -865,7 +865,7 @@ INT_PTR CLAVAudioFormatsProp::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM wPar
+         break;
+     }
+     // Let the parent class handle the message.
+-    return __super::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
++    return CBaseDSPropPage::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////////////////////////////////
+@@ -1021,5 +1021,5 @@ INT_PTR CLAVAudioStatusProp::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM wPara
+     case WM_TIMER: UpdateVolumeDisplay(); break;
+     }
+     // Let the parent class handle the message.
+-    return __super::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
++    return CBaseDSPropPage::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
+ }
+diff --git a/decoder/LAVAudio/Bitstream.cpp b/decoder/LAVAudio/Bitstream.cpp
+index 0afa2600..1694147a 100644
+--- a/decoder/LAVAudio/Bitstream.cpp
++++ b/decoder/LAVAudio/Bitstream.cpp
+@@ -124,7 +124,8 @@ HRESULT CLAVAudio::CreateBitstreamContext(AVCodecID codec, WAVEFORMATEX *wfe)
+     }
+     av_opt_set_int(m_avBSContext->priv_data, "dtshd_fallback_time", -1, 0);
+ 
+-    AVStream *st = avformat_new_stream(m_avBSContext, 0);
++    AVStream *st;
++    st = avformat_new_stream(m_avBSContext, 0);
+     if (!st)
+     {
+         DbgLog((LOG_ERROR, 10, L"::CreateBitstreamContext() -- alloc of output stream failed"));
+@@ -514,7 +515,7 @@ HRESULT CLAVAudio::DeliverBitstream(AVCodecID codec, const BYTE *buffer, DWORD d
+ 
+     if (m_settings.AudioDelayEnabled)
+     {
+-        REFERENCE_TIME rtDelay = (REFERENCE_TIME)((m_settings.AudioDelay * 10000i64) / m_dRate);
++        REFERENCE_TIME rtDelay = (REFERENCE_TIME)((m_settings.AudioDelay * 10000LL) / m_dRate);
+         rtStart += rtDelay;
+         rtStop += rtDelay;
+     }
+diff --git a/decoder/LAVAudio/LAVAudio.cpp b/decoder/LAVAudio/LAVAudio.cpp
+index 6ccaadc7..f16f1175 100644
+--- a/decoder/LAVAudio/LAVAudio.cpp
++++ b/decoder/LAVAudio/LAVAudio.cpp
+@@ -128,7 +128,7 @@ STDMETHODIMP CLAVAudio::CreateTrayIcon()
+ STDMETHODIMP CLAVAudio::JoinFilterGraph(IFilterGraph *pGraph, LPCWSTR pName)
+ {
+     CAutoLock cObjectLock(m_pLock);
+-    HRESULT hr = __super::JoinFilterGraph(pGraph, pName);
++    HRESULT hr = CTransformFilter::JoinFilterGraph(pGraph, pName);
+     if (pGraph && !m_pTrayIcon && m_settings.TrayIcon)
+     {
+         CreateTrayIcon();
+@@ -456,7 +456,7 @@ STDMETHODIMP CLAVAudio::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+     *ppv = nullptr;
+ 
+     return QI(ISpecifyPropertyPages) QI(ISpecifyPropertyPages2) QI2(ILAVAudioSettings)
+-        QI2(ILAVAudioStatus) __super::NonDelegatingQueryInterface(riid, ppv);
++        QI2(ILAVAudioStatus) CTransformFilter::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ // ISpecifyPropertyPages2
+@@ -1671,7 +1671,7 @@ HRESULT CLAVAudio::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
+         m_bDVDPlayback = (pmt->majortype == MEDIATYPE_DVD_ENCRYPTED_PACK || pmt->majortype == MEDIATYPE_MPEG2_PACK ||
+                           pmt->majortype == MEDIATYPE_MPEG2_PES);
+     }
+-    return __super::SetMediaType(dir, pmt);
++    return CTransformFilter::SetMediaType(dir, pmt);
+ }
+ 
+ HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1685,7 +1685,7 @@ HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+         // TODO: Check if the upstream source filter is LAVFSplitter, and store that somewhere
+         // Validate that this is called before any media type negotiation
+     }
+-    return __super::CheckConnect(dir, pPin);
++    return CTransformFilter::CheckConnect(dir, pPin);
+ }
+ 
+ HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
+@@ -1714,7 +1714,7 @@ HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
+                 BitstreamFallbackToPCM();
+         }
+     }
+-    return __super::CompleteConnect(dir, pReceivePin);
++    return CTransformFilter::CompleteConnect(dir, pReceivePin);
+ }
+ 
+ HRESULT CLAVAudio::EndOfStream()
+@@ -1727,7 +1727,7 @@ HRESULT CLAVAudio::EndOfStream()
+     ProcessBuffer(nullptr, TRUE);
+ 
+     FlushOutput(TRUE);
+-    return __super::EndOfStream();
++    return CTransformFilter::EndOfStream();
+ }
+ 
+ HRESULT CLAVAudio::PerformFlush()
+@@ -1756,7 +1756,7 @@ HRESULT CLAVAudio::BeginFlush()
+ {
+     DbgLog((LOG_TRACE, 10, L"CLAVAudio::BeginFlush()"));
+     m_bFlushing = TRUE;
+-    return __super::BeginFlush();
++    return CTransformFilter::BeginFlush();
+ }
+ 
+ HRESULT CLAVAudio::EndFlush()
+@@ -1767,7 +1767,7 @@ HRESULT CLAVAudio::EndFlush()
+     if (m_bDVDPlayback)
+         PerformFlush();
+ 
+-    HRESULT hr = __super::EndFlush();
++    HRESULT hr = CTransformFilter::EndFlush();
+     m_bFlushing = FALSE;
+     return hr;
+ }
+@@ -1783,7 +1783,7 @@ HRESULT CLAVAudio::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
+         m_dRate = dRate;
+     else
+         m_dRate = 1.0;
+-    return __super::NewSegment(tStart, tStop, dRate);
++    return CTransformFilter::NewSegment(tStart, tStop, dRate);
+ }
+ 
+ HRESULT CLAVAudio::FlushDecoder()
+@@ -2861,7 +2861,7 @@ HRESULT CLAVAudio::Deliver(BufferDetails &buffer)
+ 
+     if (m_settings.AudioDelayEnabled)
+     {
+-        REFERENCE_TIME rtDelay = (REFERENCE_TIME)((m_settings.AudioDelay * 10000i64) / m_dRate);
++        REFERENCE_TIME rtDelay = (REFERENCE_TIME)((m_settings.AudioDelay * 10000LL) / m_dRate);
+         rtStart += rtDelay;
+         rtStop += rtDelay;
+     }
+@@ -2894,5 +2894,5 @@ HRESULT CLAVAudio::BreakConnect(PIN_DIRECTION dir)
+     {
+         ffmpeg_shutdown();
+     }
+-    return __super::BreakConnect(dir);
++    return CTransformFilter::BreakConnect(dir);
+ }
+diff --git a/decoder/LAVAudio/LAVAudio.h b/decoder/LAVAudio/LAVAudio.h
+index 110f8f0c..6d59a7e6 100644
+--- a/decoder/LAVAudio/LAVAudio.h
++++ b/decoder/LAVAudio/LAVAudio.h
+@@ -41,7 +41,7 @@
+ #define PCM_BUFFER_MIN_DURATION 60000
+ 
+ // Maximum desync that we attribute to jitter before re-syncing (10ms)
+-#define MAX_JITTER_DESYNC 100000i64
++#define MAX_JITTER_DESYNC 100000LL
+ 
+ #define MAX_VOLUME_STAT_CHANNEL 8
+ 
+diff --git a/decoder/LAVAudio/Media.h b/decoder/LAVAudio/Media.h
+index f6a404eb..150246b6 100644
+--- a/decoder/LAVAudio/Media.h
++++ b/decoder/LAVAudio/Media.h
+@@ -22,8 +22,8 @@
+ #define DBL_SECOND_MULT 10000000.0
+ #define RT_SECOND_MULT 10000000LL
+ 
+-#define INT24_MAX 8388607i32
+-#define INT24_MIN (-8388607i32 - 1)
++#define INT24_MAX 8388607
++#define INT24_MIN (-8388607 - 1)
+ 
+ #define LAV_CH_LAYOUT_5POINT1_BC (AV_CH_LAYOUT_SURROUND | AV_CH_LOW_FREQUENCY | AV_CH_BACK_CENTER)
+ #define LAV_CH_LAYOUT_5POINT1_WIDE \
+diff --git a/decoder/LAVAudio/PostProcessor.cpp b/decoder/LAVAudio/PostProcessor.cpp
+index 3bac9f56..a668ef47 100644
+--- a/decoder/LAVAudio/PostProcessor.cpp
++++ b/decoder/LAVAudio/PostProcessor.cpp
+@@ -227,7 +227,8 @@ HRESULT CLAVAudio::CheckChannelLayoutConformity(AVChannelLayout * layout)
+         goto noprocessing;
+     }
+ 
+-    DWORD dwMask = (DWORD)layout->u.mask;
++    DWORD dwMask;
++    dwMask = (DWORD)layout->u.mask;
+ 
+     // We require multi-channel and at least containing stereo
+     if (!CHL_CONTAINS_ALL(dwMask, AV_CH_LAYOUT_STEREO) || channels == 2)
+@@ -590,15 +591,19 @@ HRESULT CLAVAudio::PerformAVRProcessing(BufferDetails *buffer)
+ 
+     av_channel_layout_uninit(&chMixingLayout);
+ 
+-    LAVAudioSampleFormat bufferFormat =
++    LAVAudioSampleFormat bufferFormat;
++    bufferFormat =
+         (m_sfRemixFormat == SampleFormat_24) ? SampleFormat_32 : m_sfRemixFormat; // avresample always outputs 32-bit
+ 
+-    GrowableArray<BYTE> *pcmOut = new GrowableArray<BYTE>();
++    GrowableArray<BYTE> *pcmOut;
++    pcmOut = new GrowableArray<BYTE>();
+     pcmOut->Allocate(FFALIGN(buffer->nSamples, 32) * m_chRemixLayout.nb_channels *
+                      get_byte_per_sample(bufferFormat));
+-    BYTE *pOut = pcmOut->Ptr();
++    BYTE *pOut;
++    pOut = pcmOut->Ptr();
+ 
+-    BYTE *pIn = buffer->bBuffer->Ptr();
++    BYTE *pIn;
++    pIn = buffer->bBuffer->Ptr();
+     ret = swr_convert(m_swrContext, &pOut, pcmOut->GetAllocated(), (const uint8_t **)&pIn, buffer->nSamples);
+     if (ret < 0)
+     {
+diff --git a/decoder/LAVAudio/dllmain.cpp b/decoder/LAVAudio/dllmain.cpp
+index d765df18..5f7f2bb1 100644
+--- a/decoder/LAVAudio/dllmain.cpp
++++ b/decoder/LAVAudio/dllmain.cpp
+@@ -46,7 +46,7 @@ const AMOVIESETUP_PIN sudpPinsAudioDec[] = {{L"Input", FALSE, FALSE, FALSE, FALS
+                                              CLAVAudio::sudPinTypesOutCount, CLAVAudio::sudPinTypesOut}};
+ 
+ const AMOVIESETUP_FILTER sudFilterReg = {&__uuidof(CLAVAudio), // filter clsid
+-                                         L"LAV Audio Decoder", // filter name
++                                         L"Dusk Audio Decoder", // filter name
+                                          MERIT_PREFERRED + 3,  // merit
+                                          countof(sudpPinsAudioDec), sudpPinsAudioDec, CLSID_LegacyAmFilterCategory};
+ 
+@@ -58,10 +58,10 @@ CFactoryTemplate g_Templates[] = {
+     // one entry for each CoCreate-able object
+     {sudFilterReg.strName, sudFilterReg.clsID, CreateInstance<CLAVAudio>, nullptr, &sudFilterReg},
+     // This entry is for the property page.
+-    {L"LAV Audio Properties", &CLSID_LAVAudioSettingsProp, CreateInstance<CLAVAudioSettingsProp>, nullptr, nullptr},
+-    {L"LAV Audio Mixer", &CLSID_LAVAudioMixingProp, CreateInstance<CLAVAudioMixingProp>, nullptr, nullptr},
+-    {L"LAV Audio Format Settings", &CLSID_LAVAudioFormatsProp, CreateInstance<CLAVAudioFormatsProp>, nullptr, nullptr},
+-    {L"LAV Audio Status", &CLSID_LAVAudioStatusProp, CreateInstance<CLAVAudioStatusProp>, nullptr, nullptr}};
++    {L"Dusk Audio Properties", &CLSID_LAVAudioSettingsProp, CreateInstance<CLAVAudioSettingsProp>, nullptr, nullptr},
++    {L"Dusk Audio Mixer", &CLSID_LAVAudioMixingProp, CreateInstance<CLAVAudioMixingProp>, nullptr, nullptr},
++    {L"Dusk Audio Format Settings", &CLSID_LAVAudioFormatsProp, CreateInstance<CLAVAudioFormatsProp>, nullptr, nullptr},
++    {L"Dusk Audio Status", &CLSID_LAVAudioStatusProp, CreateInstance<CLAVAudioStatusProp>, nullptr, nullptr}};
+ int g_cTemplates = sizeof(g_Templates) / sizeof(g_Templates[0]);
+ 
+ // self-registration entrypoint
+@@ -81,12 +81,12 @@ STDAPI DllUnregisterServer()
+ // classes we will be sure that both the C/C++ runtimes and the base classes are initialized
+ // correctly
+ extern "C" BOOL WINAPI DllEntryPoint(HINSTANCE, ULONG, LPVOID);
+-BOOL WINAPI DllMain(HANDLE hDllHandle, DWORD dwReason, LPVOID lpReserved)
++extern "C" BOOL WINAPI DllMain(HANDLE hDllHandle, DWORD dwReason, LPVOID lpReserved)
+ {
+     return DllEntryPoint(reinterpret_cast<HINSTANCE>(hDllHandle), dwReason, lpReserved);
+ }
+ 
+-void CALLBACK OpenConfiguration(HWND hwnd, HINSTANCE hinst, LPSTR lpszCmdLine, int nCmdShow)
++extern "C" void CALLBACK OpenConfiguration(HWND hwnd, HINSTANCE hinst, LPSTR lpszCmdLine, int nCmdShow)
+ {
+     HRESULT hr = S_OK;
+     CUnknown *pInstance = CreateInstance<CLAVAudio>(nullptr, &hr);
+diff --git a/decoder/LAVVideo/CCOutputPin.cpp b/decoder/LAVVideo/CCOutputPin.cpp
+index 97ae7943..c5929204 100644
+--- a/decoder/LAVVideo/CCOutputPin.cpp
++++ b/decoder/LAVVideo/CCOutputPin.cpp
+@@ -38,14 +38,14 @@ CCCOutputPin::~CCCOutputPin()
+ 
+ HRESULT CCCOutputPin::Active(void)
+ {
+-    return __super::Active();
++    return CBaseOutputPin::Active();
+ }
+ 
+ STDMETHODIMP CCCOutputPin::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+ {
+     CheckPointer(ppv, E_POINTER);
+ 
+-    return __super::NonDelegatingQueryInterface(riid, ppv);
++    return CBaseOutputPin::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ HRESULT CCCOutputPin::DecideBufferSize(IMemAllocator *pAlloc, ALLOCATOR_PROPERTIES *pProperties)
+@@ -104,8 +104,8 @@ STDMETHODIMP CCCOutputPin::DeliverCCData(BYTE *pDataIn, size_t size, REFERENCE_T
+         props.cbBuffer = (long)(size * 2);
+         if (props.cBuffers > 1)
+         {
+-            CHECK_HR(hr = __super::DeliverBeginFlush());
+-            CHECK_HR(hr = __super::DeliverEndFlush());
++            CHECK_HR(hr = CBaseOutputPin::DeliverBeginFlush());
++            CHECK_HR(hr = CBaseOutputPin::DeliverEndFlush());
+         }
+         CHECK_HR(hr = m_pAllocator->Decommit());
+         CHECK_HR(hr = m_pAllocator->SetProperties(&props, &actual));
+@@ -114,7 +114,8 @@ STDMETHODIMP CCCOutputPin::DeliverCCData(BYTE *pDataIn, size_t size, REFERENCE_T
+     }
+ 
+     // Fill the sample
+-    BYTE *pData = nullptr;
++    BYTE *pData;
++    pData = nullptr;
+     if (FAILED(hr = pSample->GetPointer(&pData)) || !pData)
+         goto done;
+ 
+diff --git a/decoder/LAVVideo/DecodeManager.cpp b/decoder/LAVVideo/DecodeManager.cpp
+index 78da15f0..2d4bef57 100644
+--- a/decoder/LAVVideo/DecodeManager.cpp
++++ b/decoder/LAVVideo/DecodeManager.cpp
+@@ -143,7 +143,8 @@ STDMETHODIMP CDecodeManager::CreateDecoder(const CMediaType *pmt, AVCodecID code
+     }
+     SAFE_DELETE(m_pDecoder);
+ 
+-    LAVHWAccel hwAccel = m_pLAVVideo->GetHWAccel();
++    LAVHWAccel hwAccel;
++    hwAccel = m_pLAVVideo->GetHWAccel();
+     if (!bHWDecBlackList && hwAccel != HWAccel_None && !m_bHWDecoderFailed && HWFORMAT_ENABLED && HWRESOLUTION_ENABLED)
+     {
+         DbgLog((LOG_TRACE, 10, L"-> Trying Hardware Codec %d", hwAccel));
+@@ -169,6 +170,14 @@ softwaredec:
+         }
+         else
+             m_pDecoder = CreateDecoderAVCodec();
++#ifdef DUSK_W9X
++        // No MFT/MSDK decoders on Windows 9x: always end up with avcodec.
++        if (!m_pDecoder)
++        {
++            bWMV9 = FALSE;
++            m_pDecoder = CreateDecoderAVCodec();
++        }
++#endif
+     }
+     DbgLog((LOG_TRACE, 10, L"-> Created Codec '%s'", m_pDecoder->GetDecoderName()));
+ 
+diff --git a/decoder/LAVVideo/LAVVideo.cpp b/decoder/LAVVideo/LAVVideo.cpp
+index 9f2d0ef6..2611198d 100644
+--- a/decoder/LAVVideo/LAVVideo.cpp
++++ b/decoder/LAVVideo/LAVVideo.cpp
+@@ -104,7 +104,7 @@ HRESULT CLAVVideo::CreateTrayIcon()
+ STDMETHODIMP CLAVVideo::JoinFilterGraph(IFilterGraph *pGraph, LPCWSTR pName)
+ {
+     CAutoLock cObjectLock(m_pLock);
+-    HRESULT hr = __super::JoinFilterGraph(pGraph, pName);
++    HRESULT hr = CTransformFilter::JoinFilterGraph(pGraph, pName);
+     if (pGraph && !m_pTrayIcon && m_settings.TrayIcon)
+     {
+         CreateTrayIcon();
+@@ -439,7 +439,7 @@ STDMETHODIMP CLAVVideo::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+     *ppv = nullptr;
+ 
+     return QI(ISpecifyPropertyPages) QI(ISpecifyPropertyPages2) QI(IPropertyBag) QI2(ILAVVideoSettings)
+-        QI2(ILAVVideoStatus) __super::NonDelegatingQueryInterface(riid, ppv);
++        QI2(ILAVVideoStatus) CTransformFilter::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ // ISpecifyPropertyPages2
+@@ -535,7 +535,7 @@ CBasePin *CLAVVideo::GetPin(int n)
+         else if ((m_pSubtitleInput && n == 3) || (!m_pSubtitleInput && n == 2))
+             return m_pCCOutputPin;
+     }
+-    return __super::GetPin(n);
++    return CTransformFilter::GetPin(n);
+ }
+ 
+ HRESULT CLAVVideo::CheckInputType(const CMediaType *mtIn)
+@@ -895,7 +895,7 @@ HRESULT CLAVVideo::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
+     {
+         m_PixFmtConverter.SetOutputPixFmt(m_PixFmtConverter.GetOutputBySubtype(pmt->Subtype()));
+     }
+-    return __super::SetMediaType(dir, pmt);
++    return CTransformFilter::SetMediaType(dir, pmt);
+ }
+ 
+ HRESULT CLAVVideo::EndOfStream()
+@@ -910,7 +910,7 @@ HRESULT CLAVVideo::EndOfStream()
+         m_pCCOutputPin->DeliverEndOfStream();
+ 
+     DbgLog((LOG_TRACE, 1, L"EndOfStream finished, decoder flushed"));
+-    return __super::EndOfStream();
++    return CTransformFilter::EndOfStream();
+ }
+ 
+ HRESULT CLAVVideo::EndOfSegment()
+@@ -945,7 +945,7 @@ HRESULT CLAVVideo::BeginFlush()
+     if (m_pCCOutputPin)
+         m_pCCOutputPin->DeliverBeginFlush();
+ 
+-    return __super::BeginFlush();
++    return CTransformFilter::BeginFlush();
+ }
+ 
+ HRESULT CLAVVideo::EndFlush()
+@@ -960,7 +960,7 @@ HRESULT CLAVVideo::EndFlush()
+         PerformFlush();
+     }
+ 
+-    HRESULT hr = __super::EndFlush();
++    HRESULT hr = CTransformFilter::EndFlush();
+ 
+     if (m_pCCOutputPin)
+         m_pCCOutputPin->DeliverEndFlush();
+@@ -1015,7 +1015,7 @@ HRESULT CLAVVideo::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
+     if (m_pCCOutputPin)
+         m_pCCOutputPin->DeliverNewSegment(tStart, tStop, dRate);
+ 
+-    return __super::NewSegment(tStart, tStop, dRate);
++    return CTransformFilter::NewSegment(tStart, tStop, dRate);
+ }
+ 
+ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1048,7 +1048,7 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+         if (guidFilter == CLSID_AVIDec)
+             return VFW_E_TYPE_NOT_ACCEPTED;
+     }
+-    return __super::CheckConnect(dir, pPin);
++    return CTransformFilter::CheckConnect(dir, pPin);
+ }
+ 
+ HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
+@@ -1066,7 +1066,7 @@ HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
+     {
+         m_Decoder.BreakConnect();
+     }
+-    return __super::BreakConnect(dir);
++    return CTransformFilter::BreakConnect(dir);
+ }
+ 
+ HRESULT CLAVVideo::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
+@@ -1212,7 +1212,7 @@ STDMETHODIMP CLAVVideo::Stop()
+     }
+ 
+     // actually perform the stop
+-    HRESULT hr = __super::Stop();
++    HRESULT hr = CTransformFilter::Stop();
+ 
+     // unblock delivery again, if we continue receiving frames
+     m_bFlushing = FALSE;
+diff --git a/decoder/LAVVideo/Media.cpp b/decoder/LAVVideo/Media.cpp
+index 7459ab60..58f75e2e 100644
+--- a/decoder/LAVVideo/Media.cpp
++++ b/decoder/LAVVideo/Media.cpp
+@@ -1022,9 +1022,9 @@ void processFFDOVIData(MediaSideDataDOVIMetadata* sd, const AVDOVIMetadata* ff)
+     const AVDOVIDataMapping *mapping = av_dovi_get_mapping(ff);
+     const AVDOVIColorMetadata *color = av_dovi_get_color(ff);
+ 
+-#define RPU_HDR(name) sd->Header.##name = header->##name;
+-#define RPU_MAP(name) sd->Mapping.##name = mapping->##name;
+-#define RPU_COLOR(name) sd->ColorMetadata.##name = color->##name;
++#define RPU_HDR(name) sd->Header.name = header->name;
++#define RPU_MAP(name) sd->Mapping.name = mapping->name;
++#define RPU_COLOR(name) sd->ColorMetadata.name = color->name;
+ 
+     RPU_HDR(rpu_type);
+     RPU_HDR(rpu_format);
+diff --git a/decoder/LAVVideo/VideoInputPin.cpp b/decoder/LAVVideo/VideoInputPin.cpp
+index e16a3a92..8d5dd29b 100644
+--- a/decoder/LAVVideo/VideoInputPin.cpp
++++ b/decoder/LAVVideo/VideoInputPin.cpp
+@@ -31,12 +31,12 @@ STDMETHODIMP CVideoInputPin::NonDelegatingQueryInterface(REFIID riid, void **ppv
+ {
+     CheckPointer(ppv, E_POINTER);
+ 
+-    return QI(IPinSegmentEx) __super::NonDelegatingQueryInterface(riid, ppv);
++    return QI(IPinSegmentEx) CDeCSSTransformInputPin::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ STDMETHODIMP CVideoInputPin::NotifyAllocator(IMemAllocator *pAllocator, BOOL bReadOnly)
+ {
+-    HRESULT hr = __super::NotifyAllocator(pAllocator, bReadOnly);
++    HRESULT hr = CDeCSSTransformInputPin::NotifyAllocator(pAllocator, bReadOnly);
+ 
+     m_bDynamicAllocator = FALSE;
+     if (SUCCEEDED(hr) && pAllocator)
+@@ -71,7 +71,7 @@ STDMETHODIMP CVideoInputPin::Set(REFGUID PropSet, ULONG Id, LPVOID pInstanceData
+ {
+     if (PropSet != AM_KSPROPSETID_TSRateChange)
+     {
+-        return __super::Set(PropSet, Id, pInstanceData, InstanceLength, pPropertyData, DataLength);
++        return CDeCSSTransformInputPin::Set(PropSet, Id, pInstanceData, InstanceLength, pPropertyData, DataLength);
+     }
+ 
+     switch (Id)
+@@ -110,7 +110,7 @@ STDMETHODIMP CVideoInputPin::Get(REFGUID PropSet, ULONG Id, LPVOID pInstanceData
+ {
+     if (PropSet != AM_KSPROPSETID_TSRateChange)
+     {
+-        return __super::Get(PropSet, Id, pInstanceData, InstanceLength, pPropertyData, DataLength, pBytesReturned);
++        return CDeCSSTransformInputPin::Get(PropSet, Id, pInstanceData, InstanceLength, pPropertyData, DataLength, pBytesReturned);
+     }
+ 
+     switch (Id)
+@@ -150,7 +150,7 @@ STDMETHODIMP CVideoInputPin::QuerySupported(REFGUID PropSet, ULONG Id, ULONG *pT
+ {
+     if (PropSet != AM_KSPROPSETID_TSRateChange)
+     {
+-        return __super::QuerySupported(PropSet, Id, pTypeSupport);
++        return CDeCSSTransformInputPin::QuerySupported(PropSet, Id, pTypeSupport);
+     }
+ 
+     switch (Id)
+diff --git a/decoder/LAVVideo/VideoOutputPin.cpp b/decoder/LAVVideo/VideoOutputPin.cpp
+index 7202a433..17657121 100644
+--- a/decoder/LAVVideo/VideoOutputPin.cpp
++++ b/decoder/LAVVideo/VideoOutputPin.cpp
+@@ -37,7 +37,7 @@ HRESULT CVideoOutputPin::InitAllocator(IMemAllocator **ppAlloc)
+     hr = m_pFilter->m_Decoder.InitAllocator(ppAlloc);
+ 
+     if (hr != S_OK)
+-        hr = __super::InitAllocator(ppAlloc);
++        hr = CTransformOutputPin::InitAllocator(ppAlloc);
+ 
+     return hr;
+ }
+diff --git a/decoder/LAVVideo/VideoSettingsProp.cpp b/decoder/LAVVideo/VideoSettingsProp.cpp
+index 42ae2c42..2a9821ef 100644
+--- a/decoder/LAVVideo/VideoSettingsProp.cpp
++++ b/decoder/LAVVideo/VideoSettingsProp.cpp
+@@ -949,7 +949,7 @@ INT_PTR CLAVVideoSettingsProp::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM wPa
+         break;
+     }
+     // Let the parent class handle the message.
+-    return __super::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
++    return CBaseDSPropPage::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////////////////////////////////
+@@ -1125,5 +1125,5 @@ INT_PTR CLAVVideoFormatsProp::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM wPar
+         break;
+     }
+     // Let the parent class handle the message.
+-    return __super::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
++    return CBaseDSPropPage::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
+ }
+diff --git a/decoder/LAVVideo/decoders/avcodec.cpp b/decoder/LAVVideo/decoders/avcodec.cpp
+index dec7ef11..90c18499 100644
+--- a/decoder/LAVVideo/decoders/avcodec.cpp
++++ b/decoder/LAVVideo/decoders/avcodec.cpp
+@@ -1334,7 +1334,7 @@ STDMETHODIMP CDecAvcodec::Flush()
+         CDecAvcodec::InitDecoder(m_nCodecId, &m_pCallback->GetInputMediaType(), nullptr);
+     }
+ 
+-    return __super::Flush();
++    return CDecBase::Flush();
+ }
+ 
+ STDMETHODIMP CDecAvcodec::EndOfStream()
+diff --git a/decoder/LAVVideo/decoders/cuvid.cpp b/decoder/LAVVideo/decoders/cuvid.cpp
+index 912802aa..a59ab1fe 100644
+--- a/decoder/LAVVideo/decoders/cuvid.cpp
++++ b/decoder/LAVVideo/decoders/cuvid.cpp
+@@ -1479,7 +1479,7 @@ STDMETHODIMP CDecCuvid::Flush()
+ 
+     m_nSoftTelecine = 0;
+ 
+-    return __super::Flush();
++    return CDecBase::Flush();
+ }
+ 
+ STDMETHODIMP CDecCuvid::EndOfStream()
+diff --git a/decoder/LAVVideo/decoders/d3d11/D3D11SurfaceAllocator.cpp b/decoder/LAVVideo/decoders/d3d11/D3D11SurfaceAllocator.cpp
+index 8a6b03c8..26708e57 100644
+--- a/decoder/LAVVideo/decoders/d3d11/D3D11SurfaceAllocator.cpp
++++ b/decoder/LAVVideo/decoders/d3d11/D3D11SurfaceAllocator.cpp
+@@ -56,19 +56,19 @@ STDMETHODIMP CD3D11MediaSample::QueryInterface(REFIID riid, __deref_out void **p
+     }
+     else
+     {
+-        return __super::QueryInterface(riid, ppv);
++        return CMediaSampleSideData::QueryInterface(riid, ppv);
+     }
+ }
+ 
+ STDMETHODIMP_(ULONG) CD3D11MediaSample::AddRef()
+ {
+-    return __super::AddRef();
++    return CMediaSampleSideData::AddRef();
+ }
+ 
+ STDMETHODIMP_(ULONG) CD3D11MediaSample::Release()
+ {
+     // Return a temporary variable for thread safety.
+-    ULONG cRef = __super::Release();
++    ULONG cRef = CMediaSampleSideData::Release();
+     return cRef;
+ }
+ 
+@@ -159,7 +159,7 @@ HRESULT CD3D11SurfaceAllocator::Alloc(void)
+     if (m_pDec == nullptr)
+         return E_FAIL;
+ 
+-    hr = __super::Alloc();
++    hr = CBaseAllocator::Alloc();
+     if (FAILED(hr))
+         return hr;
+ 
+@@ -234,7 +234,7 @@ STDMETHODIMP CD3D11SurfaceAllocator::ReleaseBuffer(IMediaSample *pSample)
+     }
+     else
+     {
+-        return __super::ReleaseBuffer(pSample);
++        return CBaseAllocator::ReleaseBuffer(pSample);
+     }
+ }
+ 
+diff --git a/decoder/LAVVideo/decoders/dusk_nohwaccel.cpp b/decoder/LAVVideo/decoders/dusk_nohwaccel.cpp
+new file mode 100644
+index 00000000..4d32c207
+--- /dev/null
++++ b/decoder/LAVVideo/decoders/dusk_nohwaccel.cpp
+@@ -0,0 +1,24 @@
++/*
++ *      Dusk Filters: Windows 98/Me have no DXVA2, D3D11, CUDA, Quick Sync or
++ *      Media Foundation, so the hardware and MFT decoders are left out of the
++ *      build. LAV Video falls back to its avcodec software decoder.
++ *
++ *  This program is free software; you can redistribute it and/or modify
++ *  it under the terms of the GNU General Public License as published by
++ *  the Free Software Foundation; either version 2 of the License, or
++ *  (at your option) any later version.
++ */
++
++#include "stdafx.h"
++#include "ILAVDecoder.h"
++
++ILAVDecoder *CreateDecoderWMV9MFT() { return nullptr; }
++ILAVDecoder *CreateDecoderCUVID() { return nullptr; }
++ILAVDecoder *CreateDecoderQuickSync() { return nullptr; }
++ILAVDecoder *CreateDecoderDXVA2() { return nullptr; }
++ILAVDecoder *CreateDecoderDXVA2Native() { return nullptr; }
++ILAVDecoder *CreateDecoderD3D11() { return nullptr; }
++ILAVDecoder *CreateDecoderMSDKMVC() { return nullptr; }
++
++HRESULT VerifyD3D9Device(DWORD &dwIndex, DWORD dwDeviceId) { return E_NOTIMPL; }
++HRESULT VerifyD3D11Device(DWORD &dwIndex, DWORD dwDeviceId) { return E_NOTIMPL; }
+diff --git a/decoder/LAVVideo/decoders/dxva2/DXVA2SurfaceAllocator.cpp b/decoder/LAVVideo/decoders/dxva2/DXVA2SurfaceAllocator.cpp
+index 127c9e52..7188fe7e 100644
+--- a/decoder/LAVVideo/decoders/dxva2/DXVA2SurfaceAllocator.cpp
++++ b/decoder/LAVVideo/decoders/dxva2/DXVA2SurfaceAllocator.cpp
+@@ -55,19 +55,19 @@ STDMETHODIMP CDXVA2Sample::QueryInterface(REFIID riid, __deref_out void **ppv)
+     }
+     else
+     {
+-        return __super::QueryInterface(riid, ppv);
++        return CMediaSampleSideData::QueryInterface(riid, ppv);
+     }
+ }
+ 
+ STDMETHODIMP_(ULONG) CDXVA2Sample::AddRef()
+ {
+-    return __super::AddRef();
++    return CMediaSampleSideData::AddRef();
+ }
+ 
+ STDMETHODIMP_(ULONG) CDXVA2Sample::Release()
+ {
+     // Return a temporary variable for thread safety.
+-    ULONG cRef = __super::Release();
++    ULONG cRef = CMediaSampleSideData::Release();
+     return cRef;
+ }
+ 
+@@ -129,7 +129,7 @@ STDMETHODIMP CDXVA2SurfaceAllocator::NonDelegatingQueryInterface(REFIID riid, vo
+ 
+     *ppv = nullptr;
+ 
+-    return QI(ILAVDXVA2SurfaceAllocator) __super::NonDelegatingQueryInterface(riid, ppv);
++    return QI(ILAVDXVA2SurfaceAllocator) CBaseAllocator::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ HRESULT CDXVA2SurfaceAllocator::Alloc()
+@@ -147,7 +147,7 @@ HRESULT CDXVA2SurfaceAllocator::Alloc()
+     CheckPointer(pDXVA2Service, E_UNEXPECTED);
+     CAutoLock lock(this);
+ 
+-    hr = __super::Alloc();
++    hr = CBaseAllocator::Alloc();
+ 
+     if (SUCCEEDED(hr))
+     {
+diff --git a/decoder/LAVVideo/decoders/msdk_mvc.cpp b/decoder/LAVVideo/decoders/msdk_mvc.cpp
+index b65144b6..df768886 100644
+--- a/decoder/LAVVideo/decoders/msdk_mvc.cpp
++++ b/decoder/LAVVideo/decoders/msdk_mvc.cpp
+@@ -865,7 +865,7 @@ STDMETHODIMP CDecMSDKMVC::Flush()
+     m_GOPs.clear();
+     memset(&m_PrevOffset, 0, sizeof(m_PrevOffset));
+ 
+-    return __super::Flush();
++    return CDecBase::Flush();
+ }
+ 
+ STDMETHODIMP CDecMSDKMVC::EndOfStream()
+diff --git a/decoder/LAVVideo/decoders/msdk_mvc.h b/decoder/LAVVideo/decoders/msdk_mvc.h
+index 0929ec25..5e8c171d 100644
+--- a/decoder/LAVVideo/decoders/msdk_mvc.h
++++ b/decoder/LAVVideo/decoders/msdk_mvc.h
+@@ -31,7 +31,7 @@
+ #define ASYNC_QUEUE_SIZE (ASYNC_DEPTH + 2)
+ 
+ // 10s timestamp offset to avoid negative timestamps
+-#define TIMESTAMP_OFFSET 100000000i64
++#define TIMESTAMP_OFFSET 100000000LL
+ 
+ #define MFX_IMPL_VIA_MASK 0x0F00
+ 
+diff --git a/decoder/LAVVideo/decoders/quicksync.cpp b/decoder/LAVVideo/decoders/quicksync.cpp
+index 2ed3b173..09772182 100644
+--- a/decoder/LAVVideo/decoders/quicksync.cpp
++++ b/decoder/LAVVideo/decoders/quicksync.cpp
+@@ -34,7 +34,7 @@
+ 
+ // Timestamp padding to avoid an issue with negative timestamps
+ // 10 hours should be enough padding to take care of all eventualities
+-#define RTPADDING 360000000000i64
++#define RTPADDING 360000000000LL
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+ // Constructor
+@@ -838,7 +838,7 @@ STDMETHODIMP CDecQuickSync::Flush()
+     // Clear timestamp queue
+     std::queue<REFERENCE_TIME>().swap(m_timestampQueue);
+ 
+-    return __super::Flush();
++    return CDecBase::Flush();
+ }
+ 
+ STDMETHODIMP CDecQuickSync::EndOfStream()
+diff --git a/decoder/LAVVideo/decoders/wmv9mft.cpp b/decoder/LAVVideo/decoders/wmv9mft.cpp
+index 3c861e59..63c44e1e 100644
+--- a/decoder/LAVVideo/decoders/wmv9mft.cpp
++++ b/decoder/LAVVideo/decoders/wmv9mft.cpp
+@@ -718,7 +718,7 @@ STDMETHODIMP CDecWMV9MFT::Flush()
+     m_bReorderBufferValid = FALSE;
+     m_bNeedKeyFrame = TRUE;
+ 
+-    return __super::Flush();
++    return CDecBase::Flush();
+ }
+ 
+ STDMETHODIMP CDecWMV9MFT::EndOfStream()
+diff --git a/decoder/LAVVideo/dllmain.cpp b/decoder/LAVVideo/dllmain.cpp
+index e4dba794..2bb8e4a1 100644
+--- a/decoder/LAVVideo/dllmain.cpp
++++ b/decoder/LAVVideo/dllmain.cpp
+@@ -47,7 +47,7 @@ const AMOVIESETUP_PIN sudpPinsVideoDec[] = {{L"Input", FALSE, FALSE, FALSE, FALS
+                                              CLAVVideo::sudPinTypesOutCount, CLAVVideo::sudPinTypesOut}};
+ 
+ const AMOVIESETUP_FILTER sudFilterReg = {&__uuidof(CLAVVideo), // filter clsid
+-                                         L"LAV Video Decoder", // filter name
++                                         L"Dusk Video Decoder", // filter name
+                                          MERIT_PREFERRED + 3,  // merit
+                                          countof(sudpPinsVideoDec), sudpPinsVideoDec, CLSID_LegacyAmFilterCategory};
+ 
+@@ -59,8 +59,8 @@ CFactoryTemplate g_Templates[] = {
+     // one entry for each CoCreate-able object
+     {sudFilterReg.strName, sudFilterReg.clsID, CreateInstance<CLAVVideo>, nullptr, &sudFilterReg},
+     // This entry is for the property page.
+-    {L"LAV Video Properties", &CLSID_LAVVideoSettingsProp, CreateInstance<CLAVVideoSettingsProp>, nullptr, nullptr},
+-    {L"LAV Video Format Settings", &CLSID_LAVVideoFormatsProp, CreateInstance<CLAVVideoFormatsProp>, nullptr, nullptr}};
++    {L"Dusk Video Properties", &CLSID_LAVVideoSettingsProp, CreateInstance<CLAVVideoSettingsProp>, nullptr, nullptr},
++    {L"Dusk Video Format Settings", &CLSID_LAVVideoFormatsProp, CreateInstance<CLAVVideoFormatsProp>, nullptr, nullptr}};
+ int g_cTemplates = sizeof(g_Templates) / sizeof(g_Templates[0]);
+ 
+ // self-registration entrypoint
+@@ -80,12 +80,12 @@ STDAPI DllUnregisterServer()
+ // classes we will be sure that both the C/C++ runtimes and the base classes are initialized
+ // correctly
+ extern "C" BOOL WINAPI DllEntryPoint(HINSTANCE, ULONG, LPVOID);
+-BOOL WINAPI DllMain(HANDLE hDllHandle, DWORD dwReason, LPVOID lpReserved)
++extern "C" BOOL WINAPI DllMain(HANDLE hDllHandle, DWORD dwReason, LPVOID lpReserved)
+ {
+     return DllEntryPoint(reinterpret_cast<HINSTANCE>(hDllHandle), dwReason, lpReserved);
+ }
+ 
+-void CALLBACK OpenConfiguration(HWND hwnd, HINSTANCE hinst, LPSTR lpszCmdLine, int nCmdShow)
++extern "C" void CALLBACK OpenConfiguration(HWND hwnd, HINSTANCE hinst, LPSTR lpszCmdLine, int nCmdShow)
+ {
+     HRESULT hr = S_OK;
+     CUnknown *pInstance = CreateInstance<CLAVVideo>(nullptr, &hr);
+diff --git a/decoder/LAVVideo/pixconv/convert_generic.cpp b/decoder/LAVVideo/pixconv/convert_generic.cpp
+index f223ce5e..09eef0ea 100644
+--- a/decoder/LAVVideo/pixconv/convert_generic.cpp
++++ b/decoder/LAVVideo/pixconv/convert_generic.cpp
+@@ -83,7 +83,7 @@ DECLARE_CONV_FUNC_IMPL(convert_generic)
+     return S_OK;
+ }
+ 
+-inline SwsContext *CLAVPixFmtConverter::GetSWSContext(int width, int height, enum AVPixelFormat srcPix,
++SwsContext *CLAVPixFmtConverter::GetSWSContext(int width, int height, enum AVPixelFormat srcPix,
+                                                       enum AVPixelFormat dstPix, int flags)
+ {
+     if (!m_pSwsContext || swsWidth != width || swsHeight != height)
+diff --git a/decoder/LAVVideo/pixconv/pixconv.cpp b/decoder/LAVVideo/pixconv/pixconv.cpp
+index 4707d83a..f97c0809 100644
+--- a/decoder/LAVVideo/pixconv/pixconv.cpp
++++ b/decoder/LAVVideo/pixconv/pixconv.cpp
+@@ -63,7 +63,7 @@ DECLARE_CONV_FUNC_IMPL(plane_copy)
+     return S_OK;
+ }
+ 
+-DECLARE_CONV_FUNC_IMPL(plane_copy_sse2)
++DUSK_TARGET("sse2") DECLARE_CONV_FUNC_IMPL(plane_copy_sse2)
+ {
+     LAVOutPixFmtDesc desc = lav_pixfmt_desc[outputFormat];
+ 
+diff --git a/decoder/LAVVideo/subtitles/LAVSubtitleConsumer.cpp b/decoder/LAVVideo/subtitles/LAVSubtitleConsumer.cpp
+index 59463e13..19192cb8 100644
+--- a/decoder/LAVVideo/subtitles/LAVSubtitleConsumer.cpp
++++ b/decoder/LAVVideo/subtitles/LAVSubtitleConsumer.cpp
+@@ -61,7 +61,7 @@ STDMETHODIMP CLAVSubtitleConsumer::NonDelegatingQueryInterface(REFIID riid, void
+ 
+     *ppv = nullptr;
+ 
+-    return QI(ISubRenderConsumer) QI(ISubRenderConsumer2) __super::NonDelegatingQueryInterface(riid, ppv);
++    return QI(ISubRenderConsumer) QI(ISubRenderConsumer2) CUnknown::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ STDMETHODIMP CLAVSubtitleConsumer::Connect(ISubRenderProvider *subtitleRenderer)
+diff --git a/decoder/LAVVideo/subtitles/LAVSubtitleProvider.cpp b/decoder/LAVVideo/subtitles/LAVSubtitleProvider.cpp
+index 30a0e6c3..c44a308e 100644
+--- a/decoder/LAVVideo/subtitles/LAVSubtitleProvider.cpp
++++ b/decoder/LAVVideo/subtitles/LAVSubtitleProvider.cpp
+@@ -126,7 +126,7 @@ STDMETHODIMP CLAVSubtitleProvider::DisconnectConsumer(void)
+   return S_OK;
+ }
+ 
+-#define PTS2RT(pts) (10000i64 * pts / 90)
++#define PTS2RT(pts) (10000LL * pts / 90)
+ 
+ STDMETHODIMP CLAVSubtitleProvider::RequestFrame(REFERENCE_TIME start, REFERENCE_TIME stop, LPVOID context)
+ {
+@@ -380,14 +380,14 @@ void CLAVSubtitleProvider::ProcessSubtitleFrame(AVSubtitle *sub, REFERENCE_TIME
+     REFERENCE_TIME rtStop = AV_NOPTS_VALUE;
+     if (rtStart != AV_NOPTS_VALUE) {
+       if (sub->end_display_time > 0) {
+-        rtStop = rtStart + (sub->end_display_time * 10000i64);
++        rtStop = rtStart + (sub->end_display_time * 10000LL);
+       }
+-      rtStart += sub->start_display_time * 10000i64;
++      rtStart += sub->start_display_time * 10000LL;
+     }
+ 
+     for (unsigned i = 0; i < sub->num_rects; i++) {
+       if (sub->num_dvd_palette > 1 && rtStart != AV_NOPTS_VALUE) {
+-        REFERENCE_TIME rtStartRect = rtStart - (sub->start_display_time * 10000i64);
++        REFERENCE_TIME rtStartRect = rtStart - (sub->start_display_time * 10000LL);
+         REFERENCE_TIME rtStopRect = rtStart;
+         for (unsigned k = 0; k < sub->num_dvd_palette; k++) {
+           // Start is the stop of the previous part
+@@ -395,7 +395,7 @@ void CLAVSubtitleProvider::ProcessSubtitleFrame(AVSubtitle *sub, REFERENCE_TIME
+ 
+           // Stop is either the start of the next part, or the final stop
+           if (k < (sub->num_dvd_palette-1))
+-            rtStopRect = rtStart + (sub->dvd_palette[k+1]->start_display_time * 10000i64);
++            rtStopRect = rtStart + (sub->dvd_palette[k+1]->start_display_time * 10000LL);
+           else
+             rtStopRect = rtStop;
+ 
+diff --git a/decoder/LAVVideo/subtitles/LAVVideoSubtitleInputPin.cpp b/decoder/LAVVideo/subtitles/LAVVideoSubtitleInputPin.cpp
+index 1538364d..02afaf7e 100644
+--- a/decoder/LAVVideo/subtitles/LAVVideoSubtitleInputPin.cpp
++++ b/decoder/LAVVideo/subtitles/LAVVideoSubtitleInputPin.cpp
+@@ -54,7 +54,7 @@ STDMETHODIMP CLAVVideoSubtitleInputPin::NonDelegatingQueryInterface(REFIID riid,
+ {
+     CheckPointer(ppv, E_POINTER);
+ 
+-    return QI(IKsPropertySet) __super::NonDelegatingQueryInterface(riid, ppv);
++    return QI(IKsPropertySet) CBaseInputPin::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ HRESULT CLAVVideoSubtitleInputPin::CheckMediaType(const CMediaType *mtIn)
+@@ -100,7 +100,7 @@ HRESULT CLAVVideoSubtitleInputPin::SetMediaType(const CMediaType *pmt)
+         DbgLog((LOG_TRACE, 10, L"Subtitle Decoder Init failed...."));
+         return hr;
+     }
+-    return __super::SetMediaType(pmt);
++    return CBaseInputPin::SetMediaType(pmt);
+ }
+ 
+ HRESULT CLAVVideoSubtitleInputPin::BreakConnect()
+@@ -110,12 +110,12 @@ HRESULT CLAVVideoSubtitleInputPin::BreakConnect()
+         m_pProvider->DisconnectConsumer();
+         SafeRelease(&m_pProvider);
+     }
+-    return __super::BreakConnect();
++    return CBaseInputPin::BreakConnect();
+ }
+ 
+ STDMETHODIMP CLAVVideoSubtitleInputPin::BeginFlush()
+ {
+-    return __super::BeginFlush();
++    return CBaseInputPin::BeginFlush();
+ }
+ 
+ STDMETHODIMP CLAVVideoSubtitleInputPin::EndFlush()
+@@ -126,7 +126,7 @@ STDMETHODIMP CLAVVideoSubtitleInputPin::EndFlush()
+     {
+         m_pProvider->Flush();
+     }
+-    return __super::EndFlush();
++    return CBaseInputPin::EndFlush();
+ }
+ 
+ HRESULT CLAVVideoSubtitleInputPin::SetSubtitleConsumer(ISubRenderConsumer *pConsumer)
+@@ -191,7 +191,7 @@ STDMETHODIMP CLAVVideoSubtitleInputPin::Set(REFGUID PropSet, ULONG Id, LPVOID pI
+ {
+     if (PropSet != AM_KSPROPSETID_DvdSubPic)
+     {
+-        return __super::Set(PropSet, Id, pInstanceData, InstanceLength, pPropertyData, DataLength);
++        return CDeCSSPinHelper::Set(PropSet, Id, pInstanceData, InstanceLength, pPropertyData, DataLength);
+     }
+ 
+     switch (Id)
+@@ -238,7 +238,7 @@ STDMETHODIMP CLAVVideoSubtitleInputPin::QuerySupported(REFGUID PropSet, ULONG Id
+ {
+     if (PropSet != AM_KSPROPSETID_DvdSubPic)
+     {
+-        return __super::QuerySupported(PropSet, Id, pTypeSupport);
++        return CDeCSSPinHelper::QuerySupported(PropSet, Id, pTypeSupport);
+     }
+ 
+     switch (Id)
+diff --git a/demuxer/Demuxers/BDDemuxer.cpp b/demuxer/Demuxers/BDDemuxer.cpp
+index 2783882b..78d642e7 100644
+--- a/demuxer/Demuxers/BDDemuxer.cpp
++++ b/demuxer/Demuxers/BDDemuxer.cpp
+@@ -176,7 +176,7 @@ STDMETHODIMP CBDDemuxer::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+         return m_lavfDemuxer->QueryInterface(riid, ppv);
+     }
+ 
+-    return QI2(IAMExtendedSeeking) __super::NonDelegatingQueryInterface(riid, ppv);
++    return QI2(IAMExtendedSeeking) CBaseDemuxer::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////
+diff --git a/demuxer/Demuxers/BDDemuxer.h b/demuxer/Demuxers/BDDemuxer.h
+index ffd2a6e9..a2a70d16 100644
+--- a/demuxer/Demuxers/BDDemuxer.h
++++ b/demuxer/Demuxers/BDDemuxer.h
+@@ -62,7 +62,7 @@ class CBDDemuxer
+         if (m_lavfDemuxer)
+             return m_lavfDemuxer->GetStreams(type);
+         else
+-            return __super::GetStreams(type);
++            return CBaseDemuxer::GetStreams(type);
+     }
+     HRESULT SetActiveStream(StreamType type, int pid)
+     {
+diff --git a/demuxer/Demuxers/BaseDemuxer.cpp b/demuxer/Demuxers/BaseDemuxer.cpp
+index aceb2afd..3e8faf39 100644
+--- a/demuxer/Demuxers/BaseDemuxer.cpp
++++ b/demuxer/Demuxers/BaseDemuxer.cpp
+@@ -113,7 +113,7 @@ void CBaseDemuxer::CStreamList::Clear()
+     {
+         delete (*it).streamInfo;
+     }
+-    __super::clear();
++    std::deque<stream>::clear();
+ }
+ 
+ CBaseDemuxer::stream *CBaseDemuxer::FindStream(DWORD pid)
+diff --git a/demuxer/Demuxers/BaseDemuxer.h b/demuxer/Demuxers/BaseDemuxer.h
+index 9e0c076e..b1c3e794 100644
+--- a/demuxer/Demuxers/BaseDemuxer.h
++++ b/demuxer/Demuxers/BaseDemuxer.h
+@@ -72,7 +72,7 @@ class CBaseDemuxer : public CUnknown
+         std::string trackName;
+         LCID lcid;
+         MediaSideDataFFMpeg SideData;
+-        struct stream()
++        stream()
+         {
+             streamInfo = nullptr;
+             pid = 0;
+diff --git a/demuxer/Demuxers/LAVFDemuxer.cpp b/demuxer/Demuxers/LAVFDemuxer.cpp
+index ca9bd4c4..0457fc44 100644
+--- a/demuxer/Demuxers/LAVFDemuxer.cpp
++++ b/demuxer/Demuxers/LAVFDemuxer.cpp
+@@ -139,7 +139,7 @@ STDMETHODIMP CLAVFDemuxer::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+ 
+     return QI(IKeyFrameInfo) m_bEnableTrackInfo &&
+            QI(ITrackInfo) QI2(IAMExtendedSeeking) QI2(IAMMediaContent) QI(IPropertyBag)
+-               QI(IDSMResourceBag) __super::NonDelegatingQueryInterface(riid, ppv);
++               QI(IDSMResourceBag) CBaseDemuxer::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////
+@@ -382,7 +382,8 @@ trynoformat:
+         m_avFormat->flags |= AVFMT_FLAG_NOEXTERNAL;
+ 
+     // demuxer/protocol options
+-    AVDictionary *options = nullptr;
++    AVDictionary *options;
++    options = nullptr;
+     av_dict_set(&options, "icy", "1", 0);               // request ICY metadata
+     av_dict_set(&options, "advanced_editlist", "0", 0); // disable broken mov editlist handling
+     av_dict_set(&options, "reconnect", "1", 0);         // for http, reconnect if we get disconnected
+@@ -772,7 +773,8 @@ STDMETHODIMP CLAVFDemuxer::InitAVFormat(LPCOLESTR pszFileName, BOOL bForce)
+         CheckBDM2TSCPLI(pszFileName);
+     }
+ 
+-    char *icy_headers = nullptr;
++    char *icy_headers;
++    icy_headers = nullptr;
+     if (av_opt_get(m_avFormat, "icy_metadata_headers", AV_OPT_SEARCH_CHILDREN, (uint8_t **)&icy_headers) >= 0 &&
+         icy_headers && strlen(icy_headers) > 0)
+     {
+@@ -1026,7 +1028,7 @@ HRESULT CLAVFDemuxer::SetActiveStream(StreamType type, int pid)
+     if (type == audio)
+         UpdateForcedSubtitleStream(pid);
+ 
+-    hr = __super::SetActiveStream(type, pid);
++    hr = CBaseDemuxer::SetActiveStream(type, pid);
+ 
+     // Usually selecting an audio stream would set the forced substream (since it uses the audio stream language)
+     // but in case there is no audio stream, do a fallback selection of any PGS stream here.
+diff --git a/demuxer/LAVSplitter/InputPin.cpp b/demuxer/LAVSplitter/InputPin.cpp
+index 0474f9cc..d06960d7 100644
+--- a/demuxer/LAVSplitter/InputPin.cpp
++++ b/demuxer/LAVSplitter/InputPin.cpp
+@@ -43,7 +43,7 @@ STDMETHODIMP CLAVInputPin::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+ {
+     CheckPointer(ppv, E_POINTER);
+ 
+-    return __super::NonDelegatingQueryInterface(riid, ppv);
++    return CBasePin::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ HRESULT CLAVInputPin::CheckMediaType(const CMediaType *pmt)
+@@ -55,7 +55,7 @@ HRESULT CLAVInputPin::CheckMediaType(const CMediaType *pmt)
+ HRESULT CLAVInputPin::CheckConnect(IPin *pPin)
+ {
+     HRESULT hr;
+-    if (FAILED(hr = __super::CheckConnect(pPin)))
++    if (FAILED(hr = CBasePin::CheckConnect(pPin)))
+     {
+         return hr;
+     }
+@@ -75,7 +75,7 @@ HRESULT CLAVInputPin::BreakConnect()
+ {
+     HRESULT hr;
+ 
+-    if (FAILED(hr = __super::BreakConnect()))
++    if (FAILED(hr = CBasePin::BreakConnect()))
+     {
+         return hr;
+     }
+@@ -102,7 +102,7 @@ HRESULT CLAVInputPin::CompleteConnect(IPin *pPin)
+ {
+     HRESULT hr;
+ 
+-    if (FAILED(hr = __super::CompleteConnect(pPin)))
++    if (FAILED(hr = CBasePin::CompleteConnect(pPin)))
+     {
+         return hr;
+     }
+diff --git a/demuxer/LAVSplitter/LAVSplitter.cpp b/demuxer/LAVSplitter/LAVSplitter.cpp
+index 37d2c7aa..fbc46087 100644
+--- a/demuxer/LAVSplitter/LAVSplitter.cpp
++++ b/demuxer/LAVSplitter/LAVSplitter.cpp
+@@ -108,7 +108,7 @@ STDMETHODIMP CLAVSplitter::CreateTrayIcon()
+ STDMETHODIMP CLAVSplitter::JoinFilterGraph(IFilterGraph *pGraph, LPCWSTR pName)
+ {
+     CAutoLock cObjectLock(m_pLock);
+-    HRESULT hr = __super::JoinFilterGraph(pGraph, pName);
++    HRESULT hr = CBaseFilter::JoinFilterGraph(pGraph, pName);
+     if (pGraph && !m_pTrayIcon && m_settings.TrayIcon)
+     {
+         CreateTrayIcon();
+@@ -334,7 +334,7 @@ STDMETHODIMP CLAVSplitter::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+     }
+ 
+     return QI(IMediaSeeking) QI(IAMStreamSelect) QI(ISpecifyPropertyPages) QI(ISpecifyPropertyPages2) QI2(ILAVFSettings)
+-        QI2(ILAVFSettingsInternal) QI2(ILAVFSettingsEnhancementLayers) QI(IObjectWithSite) QI(IBufferInfo) __super::NonDelegatingQueryInterface(riid, ppv);
++        QI2(ILAVFSettingsInternal) QI2(ILAVFSettingsEnhancementLayers) QI(IObjectWithSite) QI(IBufferInfo) CBaseFilter::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ // ISpecifyPropertyPages2
+@@ -486,7 +486,7 @@ STDMETHODIMP CLAVSplitter::GetClassID(CLSID *pClsID)
+     }
+     else
+     {
+-        return __super::GetClassID(pClsID);
++        return CBaseFilter::GetClassID(pClsID);
+     }
+ }
+ 
+@@ -1005,7 +1005,7 @@ STDMETHODIMP CLAVSplitter::Stop()
+         m_pDemuxer->AbortOpening(0);
+ 
+     HRESULT hr;
+-    if (FAILED(hr = __super::Stop()))
++    if (FAILED(hr = CBaseFilter::Stop()))
+     {
+         return hr;
+     }
+@@ -1021,7 +1021,7 @@ STDMETHODIMP CLAVSplitter::Pause()
+     FILTER_STATE fs = m_State;
+ 
+     HRESULT hr;
+-    if (FAILED(hr = __super::Pause()))
++    if (FAILED(hr = CBaseFilter::Pause()))
+     {
+         return hr;
+     }
+@@ -1049,7 +1049,7 @@ STDMETHODIMP CLAVSplitter::Run(REFERENCE_TIME tStart)
+     CAutoLock cAutoLock(this);
+ 
+     HRESULT hr;
+-    if (FAILED(hr = __super::Run(tStart)))
++    if (FAILED(hr = CBaseFilter::Run(tStart)))
+     {
+         return hr;
+     }
+@@ -1417,15 +1417,18 @@ STDMETHODIMP CLAVSplitter::RenameOutputPin(DWORD TrackNumSrc, DWORD TrackNumDst,
+             DbgLog((LOG_ERROR, 10, L"::RenameOutputPin(): QueryPinInfo failed (hr %x)", hr));
+         }
+ 
+-        int mtIdx = QueryAcceptMediaTypes(pPin->GetConnected(), pmts);
+-        BOOL bMediaTypeFound = (mtIdx >= 0);
++        int mtIdx;
++        mtIdx = QueryAcceptMediaTypes(pPin->GetConnected(), pmts);
++        BOOL bMediaTypeFound;
++        bMediaTypeFound = (mtIdx >= 0);
+ 
+         if (!bMediaTypeFound)
+         {
+             DbgLog((LOG_TRACE, 10, L"::RenameOutputPin() - Filter does not accept our media types!"));
+             mtIdx = 0; // Fallback type
+         }
+-        CMediaType *pmt = &pmts[mtIdx];
++        CMediaType *pmt;
++        pmt = &pmts[mtIdx];
+ 
+         if (!pPin->IsVideoPin() && SUCCEEDED(hr) && pInfo.pFilter)
+         {
+@@ -2255,5 +2258,5 @@ STDMETHODIMP CLAVSplitterSource::NonDelegatingQueryInterface(REFIID riid, void *
+ 
+     *ppv = nullptr;
+ 
+-    return QI(IFileSourceFilter) QI(IURLSourceFilterLAV) QI(IAMOpenProgress) __super::NonDelegatingQueryInterface(riid, ppv);
++    return QI(IFileSourceFilter) QI(IURLSourceFilterLAV) QI(IAMOpenProgress) CLAVSplitter::NonDelegatingQueryInterface(riid, ppv);
+ }
+diff --git a/demuxer/LAVSplitter/LAVSplitter.h b/demuxer/LAVSplitter/LAVSplitter.h
+index 5851358b..e99cd402 100644
+--- a/demuxer/LAVSplitter/LAVSplitter.h
++++ b/demuxer/LAVSplitter/LAVSplitter.h
+@@ -44,7 +44,7 @@
+ #define LAVF_REGISTRY_KEY_FORMATS LAVF_REGISTRY_KEY L"\\Formats"
+ #define LAVF_LOG_FILE L"LAVSplitter.txt"
+ 
+-#define MAX_PTS_SHIFT 50000000i64
++#define MAX_PTS_SHIFT 50000000LL
+ 
+ class CLAVOutputPin;
+ class CLAVInputPin;
+diff --git a/demuxer/LAVSplitter/LAVSplitterTrayIcon.cpp b/demuxer/LAVSplitter/LAVSplitterTrayIcon.cpp
+index 0939cb7d..acf3806c 100644
+--- a/demuxer/LAVSplitter/LAVSplitterTrayIcon.cpp
++++ b/demuxer/LAVSplitter/LAVSplitterTrayIcon.cpp
+@@ -154,14 +154,16 @@ HRESULT CLAVSplitterTrayIcon::ProcessMenuCommand(HMENU hMenu, int cmd)
+             if (FAILED(pExSeeking->GetMarkerTime(cmd - CHAPTER_CMD_OFFSET, &markerTime)))
+                 goto failchapterseek;
+ 
+-            REFERENCE_TIME rtMarkerTime = (REFERENCE_TIME)(markerTime * 10000000.0);
++            REFERENCE_TIME rtMarkerTime;
++            rtMarkerTime = (REFERENCE_TIME)(markerTime * 10000000.0);
+ 
+             // Try to get the graph to seek on, its much safer than directly trying to seek on LAV
+             FILTER_INFO info;
+             if (FAILED(m_pFilter->QueryFilterInfo(&info)) || !info.pGraph)
+                 goto failchapterseek;
+ 
+-            IMediaSeeking *pSeeking = nullptr;
++            IMediaSeeking *pSeeking;
++            pSeeking = nullptr;
+             if (SUCCEEDED(info.pGraph->QueryInterface(&pSeeking)))
+             {
+                 pSeeking->SetPositions(&rtMarkerTime, AM_SEEKING_AbsolutePositioning, nullptr,
+diff --git a/demuxer/LAVSplitter/OutputPin.cpp b/demuxer/LAVSplitter/OutputPin.cpp
+index 892c0b38..73212eb0 100644
+--- a/demuxer/LAVSplitter/OutputPin.cpp
++++ b/demuxer/LAVSplitter/OutputPin.cpp
+@@ -94,7 +94,7 @@ STDMETHODIMP CLAVOutputPin::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+     CheckPointer(ppv, E_POINTER);
+ 
+     return QI(IMediaSeeking) QI(ILAVPinInfo) QI(IBitRateInfo)
+-        QI(IMediaSideData) __super::NonDelegatingQueryInterface(riid, ppv);
++        QI(IMediaSideData) CBaseOutputPin::NonDelegatingQueryInterface(riid, ppv);
+ }
+ 
+ HRESULT CLAVOutputPin::DecideAllocator(IMemInputPin *pPin, IMemAllocator **ppAlloc)
+@@ -234,7 +234,7 @@ HRESULT CLAVOutputPin::Active()
+     if (m_Connected)
+         Create();
+ 
+-    return __super::Active();
++    return CBaseOutputPin::Active();
+ }
+ 
+ HRESULT CLAVOutputPin::Inactive()
+@@ -249,7 +249,7 @@ HRESULT CLAVOutputPin::Inactive()
+     // Clear queue when we're going inactive
+     m_queue.Clear();
+ 
+-    return __super::Inactive();
++    return CBaseOutputPin::Inactive();
+ }
+ 
+ STDMETHODIMP CLAVOutputPin::Connect(IPin *pReceivePin, const AM_MEDIA_TYPE *pmt)
+@@ -270,7 +270,7 @@ STDMETHODIMP CLAVOutputPin::Connect(IPin *pReceivePin, const AM_MEDIA_TYPE *pmt)
+         PinInfo.pFilter->Release();
+     }
+ 
+-    hr = __super::Connect(pReceivePin, pmt);
++    hr = CBaseOutputPin::Connect(pReceivePin, pmt);
+     (static_cast<CLAVSplitter *>(m_pFilter))->SetFakeASFReader(FALSE);
+     return hr;
+ }
+@@ -278,7 +278,7 @@ STDMETHODIMP CLAVOutputPin::Connect(IPin *pReceivePin, const AM_MEDIA_TYPE *pmt)
+ HRESULT CLAVOutputPin::CompleteConnect(IPin *pReceivePin)
+ {
+     m_StreamMT = m_mt;
+-    return __super::CompleteConnect(pReceivePin);
++    return CBaseOutputPin::CompleteConnect(pReceivePin);
+ }
+ 
+ HRESULT CLAVOutputPin::DeliverBeginFlush()
+@@ -322,7 +322,7 @@ HRESULT CLAVOutputPin::DeliverNewSegment(REFERENCE_TIME tStart, REFERENCE_TIME t
+         return S_FALSE;
+ 
+     m_BitRate.rtLastDeliverTime = Packet::INVALID_TIME;
+-    hr = __super::DeliverNewSegment(tStart, tStop, dRate);
++    hr = CBaseOutputPin::DeliverNewSegment(tStart, tStop, dRate);
+     if (hr != S_OK)
+         return hr;
+ 
+@@ -515,8 +515,8 @@ HRESULT CLAVOutputPin::DeliverPacket(Packet *pPacket)
+             props.cbBuffer = nBytes * 2;
+             if (props.cBuffers > 1)
+             {
+-                CHECK_HR(hr = __super::DeliverBeginFlush());
+-                CHECK_HR(hr = __super::DeliverEndFlush());
++                CHECK_HR(hr = CBaseOutputPin::DeliverBeginFlush());
++                CHECK_HR(hr = CBaseOutputPin::DeliverEndFlush());
+             }
+             CHECK_HR(hr = m_pAllocator->Decommit());
+             CHECK_HR(hr = m_pAllocator->SetProperties(&props, &actual));
+@@ -548,7 +548,8 @@ HRESULT CLAVOutputPin::DeliverPacket(Packet *pPacket)
+         SetMediaType(&pmt);
+     }
+ 
+-    bool fTimeValid = pPacket->rtStart != Packet::INVALID_TIME;
++    bool fTimeValid;
++    fTimeValid = pPacket->rtStart != Packet::INVALID_TIME;
+ 
+     // IBitRateInfo
+     m_BitRate.nBytesSinceLastDeliverTime += nBytes;
+diff --git a/demuxer/LAVSplitter/PacketAllocator.cpp b/demuxer/LAVSplitter/PacketAllocator.cpp
+index e763f769..c172bcd0 100644
+--- a/demuxer/LAVSplitter/PacketAllocator.cpp
++++ b/demuxer/LAVSplitter/PacketAllocator.cpp
+@@ -143,7 +143,7 @@ STDMETHODIMP CPacketAllocator::NonDelegatingQueryInterface(REFIID riid, __deref_
+     }
+     else
+     {
+-        return __super::NonDelegatingQueryInterface(riid, ppv);
++        return CBaseAllocator::NonDelegatingQueryInterface(riid, ppv);
+     }
+ }
+ 
+diff --git a/demuxer/LAVSplitter/SettingsProp.cpp b/demuxer/LAVSplitter/SettingsProp.cpp
+index 2c0409bd..5c7e20c5 100644
+--- a/demuxer/LAVSplitter/SettingsProp.cpp
++++ b/demuxer/LAVSplitter/SettingsProp.cpp
+@@ -92,7 +92,8 @@ HRESULT CLAVSplitterSettingsProp::OnApplyChanges()
+     bFlag = (BOOL)SendDlgItemMessage(m_Dlg, IDC_BD_ONLY_FORCED_SUBS, BM_GETCHECK, 0, 0);
+     CHECK_HR(hr = m_pLAVF->SetPGSOnlyForced(bFlag));
+ 
+-    int vc1flag = (int)SendDlgItemMessage(m_Dlg, IDC_VC1TIMESTAMP, BM_GETCHECK, 0, 0);
++    int vc1flag;
++    vc1flag = (int)SendDlgItemMessage(m_Dlg, IDC_VC1TIMESTAMP, BM_GETCHECK, 0, 0);
+     CHECK_HR(hr = m_pLAVF->SetVC1TimestampMode(vc1flag));
+ 
+     bFlag = (BOOL)SendDlgItemMessage(m_Dlg, IDC_MKV_EXTERNAL, BM_GETCHECK, 0, 0);
+@@ -114,15 +115,18 @@ HRESULT CLAVSplitterSettingsProp::OnApplyChanges()
+     CHECK_HR(hr = m_pLAVF->SetUseAudioForHearingVisuallyImpaired(bFlag));
+ 
+     SendDlgItemMessage(m_Dlg, IDC_QUEUE_MEM, WM_GETTEXT, LANG_BUFFER_SIZE, (LPARAM)&buffer);
+-    int maxMem = _wtoi(buffer);
++    int maxMem;
++    maxMem = _wtoi(buffer);
+     CHECK_HR(hr = m_pLAVF->SetMaxQueueMemSize(maxMem));
+ 
+     SendDlgItemMessage(m_Dlg, IDC_QUEUE_PACKETS, WM_GETTEXT, LANG_BUFFER_SIZE, (LPARAM)&buffer);
+-    int maxPackets = _wtoi(buffer);
++    int maxPackets;
++    maxPackets = _wtoi(buffer);
+     CHECK_HR(hr = m_pLAVF->SetMaxQueueSize(maxPackets));
+ 
+     SendDlgItemMessage(m_Dlg, IDC_STREAM_ANADUR, WM_GETTEXT, LANG_BUFFER_SIZE, (LPARAM)&buffer);
+-    int duration = _wtoi(buffer);
++    int duration;
++    duration = _wtoi(buffer);
+     CHECK_HR(hr = m_pLAVF->SetNetworkStreamAnalysisDuration(duration));
+ 
+     bFlag = (BOOL)SendDlgItemMessage(m_Dlg, IDC_TRAYICON, BM_GETCHECK, 0, 0);
+@@ -523,7 +527,7 @@ INT_PTR CLAVSplitterSettingsProp::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM
+         break;
+     }
+     // Let the parent class handle the message.
+-    return __super::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
++    return CBaseDSPropPage::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
+ }
+ 
+ CLAVSplitterFormatsProp::CLAVSplitterFormatsProp(LPUNKNOWN pUnk, HRESULT *phr)
+@@ -669,5 +673,5 @@ INT_PTR CLAVSplitterFormatsProp::OnReceiveMessage(HWND hwnd, UINT uMsg, WPARAM w
+         break;
+     }
+     // Let the parent class handle the message.
+-    return __super::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
++    return CBaseDSPropPage::OnReceiveMessage(hwnd, uMsg, wParam, lParam);
+ }
+diff --git a/demuxer/LAVSplitter/dllmain.cpp b/demuxer/LAVSplitter/dllmain.cpp
+index e0730725..ee68f432 100644
+--- a/demuxer/LAVSplitter/dllmain.cpp
++++ b/demuxer/LAVSplitter/dllmain.cpp
+@@ -72,14 +72,14 @@ const AMOVIESETUP_PIN sudOutputPins[] = {{
+                                          }};
+ 
+ const AMOVIESETUP_FILTER sudFilterReg = {&__uuidof(CLAVSplitter), // filter clsid
+-                                         L"LAV Splitter",         // filter name
++                                         L"Dusk Splitter",         // filter name
+                                          MERIT_PREFERRED + 4,     // merit
+                                          2,                       // count of registered pins
+                                          sudOutputPins,           // list of pins to register
+                                          CLSID_LegacyAmFilterCategory};
+ 
+ const AMOVIESETUP_FILTER sudFilterRegSource = {&__uuidof(CLAVSplitterSource), // filter clsid
+-                                               L"LAV Splitter Source",        // filter name
++                                               L"Dusk Splitter Source",        // filter name
+                                                MERIT_PREFERRED + 4,           // merit
+                                                1,                             // count of registered pins
+                                                sudOutputPins,                 // list of pins to register
+@@ -95,9 +95,9 @@ CFactoryTemplate g_Templates[] = {
+     {sudFilterRegSource.strName, sudFilterRegSource.clsID, CreateInstance<CLAVSplitterSource>, nullptr,
+      &sudFilterRegSource},
+     // This entry is for the property page.
+-    {L"LAV Splitter Properties", &CLSID_LAVSplitterSettingsProp, CreateInstance<CLAVSplitterSettingsProp>, nullptr,
++    {L"Dusk Splitter Properties", &CLSID_LAVSplitterSettingsProp, CreateInstance<CLAVSplitterSettingsProp>, nullptr,
+      nullptr},
+-    {L"LAV Splitter Input Formats", &CLSID_LAVSplitterFormatsProp, CreateInstance<CLAVSplitterFormatsProp>, nullptr,
++    {L"Dusk Splitter Input Formats", &CLSID_LAVSplitterFormatsProp, CreateInstance<CLAVSplitterFormatsProp>, nullptr,
+      nullptr}};
+ int g_cTemplates = sizeof(g_Templates) / sizeof(g_Templates[0]);
+ 
+@@ -129,12 +129,12 @@ STDAPI DllUnregisterServer()
+ // classes we will be sure that both the C/C++ runtimes and the base classes are initialized
+ // correctly
+ extern "C" BOOL WINAPI DllEntryPoint(HINSTANCE, ULONG, LPVOID);
+-BOOL WINAPI DllMain(HANDLE hDllHandle, DWORD dwReason, LPVOID lpReserved)
++extern "C" BOOL WINAPI DllMain(HANDLE hDllHandle, DWORD dwReason, LPVOID lpReserved)
+ {
+     return DllEntryPoint(reinterpret_cast<HINSTANCE>(hDllHandle), dwReason, lpReserved);
+ }
+ 
+-void CALLBACK OpenConfiguration(HWND hwnd, HINSTANCE hinst, LPSTR lpszCmdLine, int nCmdShow)
++extern "C" void CALLBACK OpenConfiguration(HWND hwnd, HINSTANCE hinst, LPSTR lpszCmdLine, int nCmdShow)
+ {
+     HRESULT hr = S_OK;
+     CUnknown *pInstance = CreateInstance<CLAVSplitter>(nullptr, &hr);

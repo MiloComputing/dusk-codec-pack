@@ -1,0 +1,19 @@
+diff --git a/meson.build b/meson.build
+index accc0cd..43f6066 100644
+--- a/meson.build
++++ b/meson.build
+@@ -293,12 +293,8 @@ if cc.get_argument_syntax() != 'msvc'
+       '-Werror=missing-prototypes',
+       '-Wshorten-64-to-32',
+     ]
+-    if host_machine.cpu_family() == 'x86'
+-        optional_arguments += [
+-          '-msse2',
+-          '-mfpmath=sse',
+-        ]
+-    endif
++    # Dusk: no -msse2 here; Windows 98/Me builds target Pentium III.
++    # The SSSE3+ assembly is still picked at runtime by CPU detection.
+ else
+     optional_arguments += [
+       '-wd4028', # parameter different from declaration

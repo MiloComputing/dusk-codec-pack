@@ -1,0 +1,182 @@
+// Dusk Filters smoke test: Dusk Splitter -> Dusk Video/Audio -> counting renderers.
+// dstest.exe <dir with .ax files> <media file>
+// Prints how many video and audio samples were rendered and the output formats.
+#include <streams.h>
+#include <stdio.h>
+
+static const GUID CLSID_LAVSplitterSource = {0xB98D13E7, 0x55DB, 0x4385, {0xA3, 0x3D, 0x09, 0xFD, 0x1B, 0xA2, 0x63, 0x38}};
+static const GUID CLSID_LAVVideo = {0xEE30215D, 0x164F, 0x4A92, {0xA4, 0xEB, 0x9D, 0x4C, 0x13, 0x39, 0x0F, 0x9F}};
+static const GUID CLSID_LAVAudio = {0xE8E73B6B, 0x4CB3, 0x44A4, {0xBE, 0x99, 0x4F, 0x7B, 0xCB, 0x96, 0xE4, 0x91}};
+static const GUID CLSID_CountRenderer = {0x1d0b5b2a, 0x7c1e, 0x4c2b, {0x9e, 0x11, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99}};
+
+class CCountRenderer : public CBaseRenderer
+{
+  public:
+    CCountRenderer(const GUID &major, HRESULT *phr)
+        : CBaseRenderer(CLSID_CountRenderer, NAME("count"), NULL, phr), m_major(major), m_count(0), m_bytes(0)
+    {
+    }
+    HRESULT CheckMediaType(const CMediaType *pmt) { return *pmt->Type() == m_major ? S_OK : E_FAIL; }
+    HRESULT DoRenderSample(IMediaSample *s)
+    {
+        m_count++;
+        m_bytes += s->GetActualDataLength();
+        return S_OK;
+    }
+    HRESULT ShouldDrawSampleNow(IMediaSample *, REFERENCE_TIME *, REFERENCE_TIME *) { return S_OK; } // no clock waits
+    GUID m_major;
+    LONG m_count;
+    LONGLONG m_bytes;
+};
+
+static HRESULT create(HMODULE dll, REFCLSID clsid, IBaseFilter **out)
+{
+    typedef HRESULT(STDAPICALLTYPE * GCO)(REFCLSID, REFIID, void **);
+    GCO gco = (GCO)GetProcAddress(dll, "DllGetClassObject");
+    if (!gco)
+        return E_NOINTERFACE;
+    IClassFactory *cf = NULL;
+    HRESULT hr = gco(clsid, IID_IClassFactory, (void **)&cf);
+    if (FAILED(hr))
+        return hr;
+    hr = cf->CreateInstance(NULL, IID_IBaseFilter, (void **)out);
+    cf->Release();
+    return hr;
+}
+
+static IPin *firstPin(IBaseFilter *f, PIN_DIRECTION want)
+{
+    IEnumPins *e;
+    IPin *p;
+    f->EnumPins(&e);
+    while (e->Next(1, &p, NULL) == S_OK)
+    {
+        PIN_DIRECTION d;
+        p->QueryDirection(&d);
+        if (d == want)
+        {
+            e->Release();
+            return p;
+        }
+        p->Release();
+    }
+    e->Release();
+    return NULL;
+}
+
+static void describe(const char *what, IPin *p)
+{
+    AM_MEDIA_TYPE mt;
+    if (SUCCEEDED(p->ConnectionMediaType(&mt)))
+    {
+        if (mt.formattype == FORMAT_VideoInfo2 || mt.formattype == FORMAT_VideoInfo)
+        {
+            BITMAPINFOHEADER *bih = mt.formattype == FORMAT_VideoInfo2 ? &((VIDEOINFOHEADER2 *)mt.pbFormat)->bmiHeader
+                                                                       : &((VIDEOINFOHEADER *)mt.pbFormat)->bmiHeader;
+            DWORD c = bih->biCompression;
+            printf("  %s format: %ldx%ld %.4s\n", what, bih->biWidth, bih->biHeight, c > 255 ? (char *)&c : "RGB");
+        }
+        else if (mt.formattype == FORMAT_WaveFormatEx)
+        {
+            WAVEFORMATEX *wf = (WAVEFORMATEX *)mt.pbFormat;
+            printf("  %s format: %lu Hz, %u ch, %u bit\n", what, wf->nSamplesPerSec, wf->nChannels, wf->wBitsPerSample);
+        }
+        FreeMediaType(*(CMediaType *)&mt);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 3)
+    {
+        printf("usage: dstest <filterdir> <file>\n");
+        return 2;
+    }
+    CoInitialize(NULL);
+    char path[MAX_PATH];
+    HMODULE spl, vid, aud;
+    sprintf(path, "%s\\LAVSplitter.ax", argv[1]);
+    spl = LoadLibraryA(path);
+    sprintf(path, "%s\\LAVVideo.ax", argv[1]);
+    vid = LoadLibraryA(path);
+    sprintf(path, "%s\\LAVAudio.ax", argv[1]);
+    aud = LoadLibraryA(path);
+    printf("load: splitter %p video %p audio %p (err %lu)\n", spl, vid, aud, GetLastError());
+    if (!spl || !vid || !aud)
+        return 1;
+
+    IGraphBuilder *gb = NULL;
+    HRESULT hr = CoCreateInstance(CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER, IID_IGraphBuilder, (void **)&gb);
+    printf("graph: 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return 1;
+
+    IBaseFilter *src, *vdec, *adec;
+    printf("create: %08lx %08lx %08lx\n", create(spl, CLSID_LAVSplitterSource, &src), create(vid, CLSID_LAVVideo, &vdec),
+           create(aud, CLSID_LAVAudio, &adec));
+    WCHAR wfile[MAX_PATH];
+    MultiByteToWideChar(CP_ACP, 0, argv[2], -1, wfile, MAX_PATH);
+    IFileSourceFilter *fs;
+    src->QueryInterface(IID_IFileSourceFilter, (void **)&fs);
+    gb->AddFilter(src, L"Dusk Splitter Source");
+    hr = fs->Load(wfile, NULL);
+    printf("open %s: 0x%08lx\n", argv[2], hr);
+    if (FAILED(hr))
+        return 1;
+    gb->AddFilter(vdec, L"Dusk Video");
+    gb->AddFilter(adec, L"Dusk Audio");
+
+    HRESULT h1 = S_OK, h2 = S_OK;
+    CCountRenderer *vr = new CCountRenderer(MEDIATYPE_Video, &h1);
+    CCountRenderer *ar = new CCountRenderer(MEDIATYPE_Audio, &h2);
+    vr->AddRef();
+    ar->AddRef();
+    gb->AddFilter(vr, L"video sink");
+    gb->AddFilter(ar, L"audio sink");
+
+    IEnumPins *e;
+    IPin *p;
+    src->EnumPins(&e);
+    while (e->Next(1, &p, NULL) == S_OK)
+    {
+        IEnumMediaTypes *em;
+        AM_MEDIA_TYPE *mt;
+        GUID major = GUID_NULL;
+        if (SUCCEEDED(p->EnumMediaTypes(&em)) && em->Next(1, &mt, NULL) == S_OK)
+        {
+            major = mt->majortype;
+            DeleteMediaType(mt);
+            em->Release();
+        }
+        IBaseFilter *dec = major == MEDIATYPE_Video ? vdec : major == MEDIATYPE_Audio ? adec : NULL;
+        CBaseRenderer *ren = major == MEDIATYPE_Video ? (CBaseRenderer *)vr : (CBaseRenderer *)ar;
+        if (dec)
+        {
+            IPin *in = firstPin(dec, PINDIR_INPUT), *out = firstPin(dec, PINDIR_OUTPUT);
+            HRESULT c1 = gb->ConnectDirect(p, in, NULL);
+            HRESULT c2 = gb->ConnectDirect(out, ren->GetPin(0), NULL);
+            printf("%s: splitter->decoder 0x%08lx, decoder->sink 0x%08lx\n",
+                   major == MEDIATYPE_Video ? "video" : "audio", c1, c2);
+            if (SUCCEEDED(c2))
+                describe(major == MEDIATYPE_Video ? "video" : "audio", out);
+        }
+        p->Release();
+    }
+    e->Release();
+
+    IMediaControl *mc;
+    IMediaEvent *me;
+    gb->QueryInterface(IID_IMediaControl, (void **)&mc);
+    gb->QueryInterface(IID_IMediaEvent, (void **)&me);
+    IMediaFilter *mf;
+    gb->QueryInterface(IID_IMediaFilter, (void **)&mf);
+    mf->SetSyncSource(NULL); // decode as fast as possible
+    hr = mc->Run();
+    long code = 0;
+    HRESULT w = me->WaitForCompletion(60000, &code);
+    mc->Stop();
+    printf("run 0x%08lx, wait 0x%08lx, event %ld\n", hr, w, code);
+    printf("RESULT video_samples=%ld video_bytes=%I64d audio_samples=%ld audio_bytes=%I64d\n", vr->m_count, vr->m_bytes,
+           ar->m_count, ar->m_bytes);
+    return (vr->m_count > 0 || ar->m_count > 0) ? 0 : 1;
+}

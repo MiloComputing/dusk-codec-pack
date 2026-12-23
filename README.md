@@ -1,0 +1,75 @@
+# Dusk Codec Pack
+
+Current audio and video formats for Windows 98 and Windows Me, without
+KernelEx. Dusk Codec Pack is a Milo Software project in the spirit of the
+K-Lite Codec Pack, built from open source parts:
+
+| Component | Based on | Status |
+|---|---|---|
+| Dusk Splitter (`LAVSplitter.ax`) | LAV Filters 0.83 + FFmpeg 9.1 (LAV's tree) | builds, imports check clean |
+| Dusk Video (`LAVVideo.ax`) | LAV Filters, software decoding only | builds, imports check clean |
+| Dusk Audio (`LAVAudio.ax`) | LAV Filters | builds, imports check clean |
+| Installer | ANSI NSIS | builds |
+| Dusk Tweak (codec settings tool) | new, own code | not started |
+| Dusk Player | MPC-HC or classic MPC | not started |
+| MediaInfo | MediaInfo (BSD) | not started |
+
+None of it has run on real Windows 98/Me yet. Test on a Me machine or VM
+before release.
+
+## How it works on Windows 9x
+
+- **Toolchain**: MinGW-w64 GCC 13 (POSIX threads), i686, `-march=pentium3`.
+  FFmpeg's and dav1d's SSE2/SSSE3/AVX assembly is chosen at run time by CPU
+  detection; Windows 9x never enables AVX, and FFmpeg checks for that.
+- **w9xcompat** (`compat/`, from Darkside): replacement import libraries that
+  bind every Windows API 9x lacks lazily, to the real function on NT, to
+  `unicows.dll`, or to our own fallback. Added for Dusk: SRW locks,
+  condition variables and `InitOnce*` (FFmpeg's and dav1d's threading),
+  `getaddrinfo`/`freeaddrinfo` (FFmpeg networking), `GetThreadGroupAffinity`
+  (dav1d) and `WriteConsoleW`.
+- **FFmpeg** (`patches/ffmpeg-w9x.patch`): no `bcrypt.dll` on 9x, so random
+  bytes come from `RtlGenRandom` (advapi32, with a CryptoAPI fallback in
+  w9xcompat). D3D11VA and DXVA2 are off.
+- **dav1d** (`patches/dav1d-no-sse2-baseline.patch`): dav1d builds its C code
+  with `-msse2` on 32-bit x86, which would crash a Pentium III. Removed.
+- **LAV Filters** (`patches/lavfilters-w9x.patch`): ported from MSVC to MinGW
+  (no `__super`, SEH, MSVC inline asm, `goto` past initializations, `i64`
+  literals, MSVC-only headers), hardware decoders (DXVA2, D3D11, CUVID,
+  Quick Sync, WMV9 MFT, MSDK MVC) left out, filter names changed to Dusk.
+  SSE2/SSE4 pixel conversion files are built with those instruction sets but
+  only run after LAV's CPU check; `tools/sse2audit.py` verifies that no other
+  code in the binaries uses SSE2.
+- **Headers** (`include-w9x/`): Windows SDK pieces MinGW lacks (VIDEOINFO
+  helpers, DVD copy-protection and subpicture property sets, rate-change
+  structs, `IAMExtendedSeeking`, media subtype GUIDs), a minimal ATL
+  (`CComPtr`, `CA2W`), and a serial `Concurrency::parallel_for`.
+
+## Building
+
+On Ubuntu 24.04:
+
+    sudo apt install gcc-mingw-w64-i686-posix g++-mingw-w64-i686-posix mingw-w64-i686-dev \
+        nasm meson ninja-build pkg-config nsis python3-pefile zip
+    ./bootstrap.sh
+    installer/make-installer.sh build/dist path/to/unicows.dll
+
+`unicows.dll` is the Microsoft Layer for Unicode redistributable; it is not
+in this repository.
+
+## Checks
+
+    python3 compat/me_imports.py build/filters lavfilters/ffmpeg/lib*   # APIs Windows Me lacks
+    python3 tools/sse2audit.py build/filters/*.ax                       # SSE2 code, for review
+
+## Requirements on the target machine
+
+Windows 98, 98 SE or Me; DirectX 9.0c; a CPU with SSE (Pentium III,
+Athlon XP or newer); `unicows.dll`.
+
+## Licenses
+
+LAV Filters: GPL v2 or later. FFmpeg (built with `--enable-gpl
+--enable-version3`): GPL v3 or later, which makes the combined filters GPL
+v3. dav1d: BSD 2-clause. libbluray: LGPL 2.1+. zlib: zlib license.
+w9xcompat includes code adapted from KernelEx (GPL v2 or later).

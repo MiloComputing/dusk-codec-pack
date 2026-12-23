@@ -1,0 +1,51 @@
+diff --git a/configure b/configure
+index 572f0e7390..db36af8f98 100755
+--- a/configure
++++ b/configure
+@@ -4382,7 +4382,7 @@ shader_compression_suggest="zlib"
+ 
+ avcodec_extralibs="pthreads_extralibs iconv_extralibs dxva2_extralibs liblcevc_dec_extralibs lcms2_extralibs"
+ avfilter_extralibs="pthreads_extralibs"
+-avutil_extralibs="d3d11va_extralibs d3d12va_extralibs mediacodec_extralibs nanosleep_extralibs pthreads_extralibs vaapi_drm_extralibs vaapi_x11_extralibs vaapi_win32_extralibs vdpau_x11_extralibs"
++avutil_extralibs="advapi32_extralibs d3d11va_extralibs d3d12va_extralibs mediacodec_extralibs nanosleep_extralibs pthreads_extralibs vaapi_drm_extralibs vaapi_x11_extralibs vaapi_win32_extralibs vdpau_x11_extralibs"
+ 
+ # programs
+ ffmpeg_deps="avcodec avfilter avformat threads"
+@@ -7064,8 +7064,8 @@ for LATOMIC in "-latomic" ""; do
+ done
+ 
+ check_lib advapi32 "windows.h"            RegCloseKey          -ladvapi32
+-check_lib bcrypt   "windows.h bcrypt.h"   BCryptGenRandom      -lbcrypt &&
+-    check_cpp_condition bcrypt bcrypt.h "defined BCRYPT_RNG_ALGORITHM"
++# Dusk: Windows 9x has no bcrypt.dll; random_seed.c uses RtlGenRandom instead.
++disable bcrypt
+ check_lib ole32    "windows.h objbase.h"  CoTaskMemFree        -lole32
+ check_lib shell32  "windows.h shellapi.h" CommandLineToArgvW   -lshell32
+ check_lib psapi    "windows.h psapi.h"    GetProcessMemoryInfo -lpsapi
+diff --git a/libavutil/random_seed.c b/libavutil/random_seed.c
+index e08ab7b12e..79e18dd35a 100644
+--- a/libavutil/random_seed.c
++++ b/libavutil/random_seed.c
+@@ -29,6 +29,9 @@
+ #if HAVE_BCRYPT
+ #include <windows.h>
+ #include <bcrypt.h>
++#elif defined(_WIN32)
++#include <windows.h>
++#include <ntsecapi.h>
+ #endif
+ #if CONFIG_GCRYPT
+ #include <gcrypt.h>
+@@ -177,6 +180,12 @@ int av_random_bytes(uint8_t* buf, size_t len)
+     return 0;
+ #endif
+ 
++#if defined(_WIN32) && !HAVE_BCRYPT
++    /* Dusk (Windows 9x): no bcrypt.dll; RtlGenRandom is in advapi32. */
++    if (RtlGenRandom(buf, len))
++        return 0;
++#endif
++
+     err = read_random(buf, len, "/dev/urandom");
+     if (!err)
+         return err;

@@ -1,0 +1,20 @@
+Dusk Codec Pack
+===============
+
+Dusk Codec Pack is free software. It is built from:
+
+  LAV Filters (Dusk Splitter, Dusk Video, Dusk Audio)
+      Copyright (C) 2010-2026 Hendrik Leppkes and contributors
+      GNU General Public License, version 2 or later
+  FFmpeg, built with --enable-gpl --enable-version3
+      Copyright (C) 2000-2026 the FFmpeg developers
+      GNU General Public License, version 3 or later
+  dav1d (AV1 decoder), Copyright (C) 2018-2026 VideoLAN and dav1d authors, BSD 2-clause
+  libbluray, Copyright (C) 2009-2026 the libbluray authors, LGPL 2.1 or later
+  zlib, Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler, zlib license
+  w9xcompat (Windows 9x API fallbacks) from Darkside, including code
+      adapted from KernelEx (C) Xeno86 and contributors, GPL v2 or later
+
+Together they are distributed under the GNU General Public License,
+version 3, printed below. Source code for this release, including every
+change made for Windows 98 and Windows Me, is available from Milo Software.
