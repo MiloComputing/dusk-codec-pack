@@ -1,6 +1,10 @@
 // Dusk Filters smoke test: Dusk Splitter -> Dusk Video/Audio -> counting renderers.
-// dstest.exe <dir with .ax files> <media file>
-// Prints how many video and audio samples were rendered and the output formats.
+// dstest.exe <dir with .ax files> <media file> [rgb]
+// "rgb": the video sink accepts only RGB32, as a renderer without a YUV
+// overlay would, so the timing includes Dusk Video's RGB conversion.
+// Prints how many video and audio samples were rendered, the output formats,
+// and how long decoding took (the graph runs without a clock, so this is the
+// decoders' full speed).
 #include <streams.h>
 #include <stdio.h>
 
@@ -9,6 +13,8 @@ static const GUID CLSID_LAVVideo = {0xEE30215D, 0x164F, 0x4A92, {0xA4, 0xEB, 0x9
 static const GUID CLSID_LAVAudio = {0xE8E73B6B, 0x4CB3, 0x44A4, {0xBE, 0x99, 0x4F, 0x7B, 0xCB, 0x96, 0xE4, 0x91}};
 static const GUID CLSID_CountRenderer = {0x1d0b5b2a, 0x7c1e, 0x4c2b, {0x9e, 0x11, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99}};
 
+static bool g_rgbOnly = false;
+
 class CCountRenderer : public CBaseRenderer
 {
   public:
@@ -16,7 +22,14 @@ class CCountRenderer : public CBaseRenderer
         : CBaseRenderer(CLSID_CountRenderer, NAME("count"), NULL, phr), m_major(major), m_count(0), m_bytes(0)
     {
     }
-    HRESULT CheckMediaType(const CMediaType *pmt) { return *pmt->Type() == m_major ? S_OK : E_FAIL; }
+    HRESULT CheckMediaType(const CMediaType *pmt)
+    {
+        if (*pmt->Type() != m_major)
+            return E_FAIL;
+        if (g_rgbOnly && m_major == MEDIATYPE_Video && *pmt->Subtype() != MEDIASUBTYPE_RGB32)
+            return E_FAIL;
+        return S_OK;
+    }
     HRESULT DoRenderSample(IMediaSample *s)
     {
         m_count++;
@@ -92,6 +105,7 @@ int main(int argc, char **argv)
         printf("usage: dstest <filterdir> <file>\n");
         return 2;
     }
+    g_rgbOnly = argc > 3 && !lstrcmpiA(argv[3], "rgb");
     CoInitialize(NULL);
     char path[MAX_PATH];
     HMODULE spl, vid, aud;
@@ -101,7 +115,9 @@ int main(int argc, char **argv)
     vid = LoadLibraryA(path);
     sprintf(path, "%s\\LAVAudio.ax", argv[1]);
     aud = LoadLibraryA(path);
-    printf("load: splitter %p video %p audio %p (err %lu)\n", spl, vid, aud, GetLastError());
+    printf("load: splitter %p video %p audio %p\n", spl, vid, aud);
+    if (!spl || !vid || !aud)
+        printf("load failed, err %lu\n", GetLastError());
     if (!spl || !vid || !aud)
         return 1;
 
@@ -171,12 +187,27 @@ int main(int argc, char **argv)
     IMediaFilter *mf;
     gb->QueryInterface(IID_IMediaFilter, (void **)&mf);
     mf->SetSyncSource(NULL); // decode as fast as possible
+    LARGE_INTEGER freq, t0, t1;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t0);
     hr = mc->Run();
     long code = 0;
-    HRESULT w = me->WaitForCompletion(60000, &code);
+    HRESULT w = me->WaitForCompletion(INFINITE, &code);
+    QueryPerformanceCounter(&t1);
     mc->Stop();
+    double secs = (double)(t1.QuadPart - t0.QuadPart) / (double)freq.QuadPart;
+    REFERENCE_TIME dur = 0;
+    IMediaSeeking *ms;
+    if (SUCCEEDED(gb->QueryInterface(IID_IMediaSeeking, (void **)&ms)))
+    {
+        ms->GetDuration(&dur);
+        ms->Release();
+    }
+    double media = dur / 10000000.0;
     printf("run 0x%08lx, wait 0x%08lx, event %ld\n", hr, w, code);
     printf("RESULT video_samples=%ld video_bytes=%I64d audio_samples=%ld audio_bytes=%I64d\n", vr->m_count, vr->m_bytes,
            ar->m_count, ar->m_bytes);
+    printf("TIMING decode_seconds=%.2f media_seconds=%.2f video_fps=%.2f speed=%.2fx\n", secs, media,
+           secs > 0 ? vr->m_count / secs : 0.0, secs > 0 ? media / secs : 0.0);
     return (vr->m_count > 0 || ar->m_count > 0) ? 0 : 1;
 }

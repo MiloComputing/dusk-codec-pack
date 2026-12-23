@@ -358,7 +358,7 @@ index 0afa2600..1694147a 100644
          rtStop += rtDelay;
      }
 diff --git a/decoder/LAVAudio/LAVAudio.cpp b/decoder/LAVAudio/LAVAudio.cpp
-index 6ccaadc7..f16f1175 100644
+index 6ccaadc7..680bb1bc 100644
 --- a/decoder/LAVAudio/LAVAudio.cpp
 +++ b/decoder/LAVAudio/LAVAudio.cpp
 @@ -128,7 +128,7 @@ STDMETHODIMP CLAVAudio::CreateTrayIcon()
@@ -370,7 +370,22 @@ index 6ccaadc7..f16f1175 100644
      if (pGraph && !m_pTrayIcon && m_settings.TrayIcon)
      {
          CreateTrayIcon();
-@@ -456,7 +456,7 @@ STDMETHODIMP CLAVAudio::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+@@ -171,6 +171,14 @@ HRESULT CLAVAudio::LoadDefaults()
+     // Default all Sample Formats to enabled
+     for (int i = 0; i < SampleFormat_NB; ++i)
+         m_settings.bSampleFormats[i] = TRUE;
++#ifdef DUSK_W9X
++    // Windows 9x: 16-bit integer output. DirectSound and the sound drivers of
++    // the time mix it cheaply; float and 24/32-bit cost CPU or don't work.
++    m_settings.bSampleFormats[SampleFormat_24] = FALSE;
++    m_settings.bSampleFormats[SampleFormat_32] = FALSE;
++    m_settings.bSampleFormats[SampleFormat_U8] = FALSE;
++    m_settings.bSampleFormats[SampleFormat_FP32] = FALSE;
++#endif
+     m_settings.SampleConvertDither = TRUE;
+ 
+     m_settings.AudioDelayEnabled = FALSE;
+@@ -456,7 +464,7 @@ STDMETHODIMP CLAVAudio::NonDelegatingQueryInterface(REFIID riid, void **ppv)
      *ppv = nullptr;
  
      return QI(ISpecifyPropertyPages) QI(ISpecifyPropertyPages2) QI2(ILAVAudioSettings)
@@ -379,7 +394,7 @@ index 6ccaadc7..f16f1175 100644
  }
  
  // ISpecifyPropertyPages2
-@@ -1671,7 +1671,7 @@ HRESULT CLAVAudio::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
+@@ -1671,7 +1679,7 @@ HRESULT CLAVAudio::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
          m_bDVDPlayback = (pmt->majortype == MEDIATYPE_DVD_ENCRYPTED_PACK || pmt->majortype == MEDIATYPE_MPEG2_PACK ||
                            pmt->majortype == MEDIATYPE_MPEG2_PES);
      }
@@ -388,7 +403,7 @@ index 6ccaadc7..f16f1175 100644
  }
  
  HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
-@@ -1685,7 +1685,7 @@ HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1685,7 +1693,7 @@ HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
          // TODO: Check if the upstream source filter is LAVFSplitter, and store that somewhere
          // Validate that this is called before any media type negotiation
      }
@@ -397,7 +412,7 @@ index 6ccaadc7..f16f1175 100644
  }
  
  HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
-@@ -1714,7 +1714,7 @@ HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
+@@ -1714,7 +1722,7 @@ HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
                  BitstreamFallbackToPCM();
          }
      }
@@ -406,7 +421,7 @@ index 6ccaadc7..f16f1175 100644
  }
  
  HRESULT CLAVAudio::EndOfStream()
-@@ -1727,7 +1727,7 @@ HRESULT CLAVAudio::EndOfStream()
+@@ -1727,7 +1735,7 @@ HRESULT CLAVAudio::EndOfStream()
      ProcessBuffer(nullptr, TRUE);
  
      FlushOutput(TRUE);
@@ -415,7 +430,7 @@ index 6ccaadc7..f16f1175 100644
  }
  
  HRESULT CLAVAudio::PerformFlush()
-@@ -1756,7 +1756,7 @@ HRESULT CLAVAudio::BeginFlush()
+@@ -1756,7 +1764,7 @@ HRESULT CLAVAudio::BeginFlush()
  {
      DbgLog((LOG_TRACE, 10, L"CLAVAudio::BeginFlush()"));
      m_bFlushing = TRUE;
@@ -424,7 +439,7 @@ index 6ccaadc7..f16f1175 100644
  }
  
  HRESULT CLAVAudio::EndFlush()
-@@ -1767,7 +1767,7 @@ HRESULT CLAVAudio::EndFlush()
+@@ -1767,7 +1775,7 @@ HRESULT CLAVAudio::EndFlush()
      if (m_bDVDPlayback)
          PerformFlush();
  
@@ -433,7 +448,7 @@ index 6ccaadc7..f16f1175 100644
      m_bFlushing = FALSE;
      return hr;
  }
-@@ -1783,7 +1783,7 @@ HRESULT CLAVAudio::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
+@@ -1783,7 +1791,7 @@ HRESULT CLAVAudio::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
          m_dRate = dRate;
      else
          m_dRate = 1.0;
@@ -442,7 +457,7 @@ index 6ccaadc7..f16f1175 100644
  }
  
  HRESULT CLAVAudio::FlushDecoder()
-@@ -2861,7 +2861,7 @@ HRESULT CLAVAudio::Deliver(BufferDetails &buffer)
+@@ -2861,7 +2869,7 @@ HRESULT CLAVAudio::Deliver(BufferDetails &buffer)
  
      if (m_settings.AudioDelayEnabled)
      {
@@ -451,7 +466,7 @@ index 6ccaadc7..f16f1175 100644
          rtStart += rtDelay;
          rtStop += rtDelay;
      }
-@@ -2894,5 +2894,5 @@ HRESULT CLAVAudio::BreakConnect(PIN_DIRECTION dir)
+@@ -2894,5 +2902,5 @@ HRESULT CLAVAudio::BreakConnect(PIN_DIRECTION dir)
      {
          ffmpeg_shutdown();
      }
@@ -638,8 +653,61 @@ index 78da15f0..2d4bef57 100644
      }
      DbgLog((LOG_TRACE, 10, L"-> Created Codec '%s'", m_pDecoder->GetDecoderName()));
  
+diff --git a/decoder/LAVVideo/LAVPixFmtConverter.cpp b/decoder/LAVVideo/LAVPixFmtConverter.cpp
+index 7317a46e..e9455122 100644
+--- a/decoder/LAVVideo/LAVPixFmtConverter.cpp
++++ b/decoder/LAVVideo/LAVPixFmtConverter.cpp
+@@ -187,6 +187,30 @@ LAVOutPixFmts CLAVPixFmtConverter::GetOutputBySubtype(const GUID *guid)
+     return LAVOutPixFmt_None;
+ }
+ 
++#ifdef DUSK_W9X
++// Windows 9x: offer YV12 and YUY2 first (in the order the format map lists
++// them), then the rest. The Video Renderer can show those two through a
++// DirectDraw overlay on graphics cards of the time, which skips the RGB
++// conversion LAV and the Color Space Converter would otherwise both do.
++static bool dusk_preferred(LAVOutPixFmts f)
++{
++    return f == LAVOutPixFmt_YV12 || f == LAVOutPixFmt_YUY2;
++}
++
++static LAVOutPixFmts dusk_ordered(const LAVOutPixFmts *map, int index)
++{
++    LAVOutPixFmts order[LAVOutPixFmt_NB];
++    int n = 0;
++    for (int pass = 0; pass < 2; ++pass)
++        for (int i = 0; i < LAVOutPixFmt_NB; ++i)
++            if (map[i] != LAVOutPixFmt_None && dusk_preferred(map[i]) == (pass == 0))
++                order[n++] = map[i];
++    while (n < LAVOutPixFmt_NB)
++        order[n++] = LAVOutPixFmt_None;
++    return order[index];
++}
++#endif
++
+ int CLAVPixFmtConverter::GetFilteredFormatCount()
+ {
+     LAV_INOUT_PIXFMT_MAP *pixFmtMap = lookupFormatMap(m_InputPixFmt, m_InBpp);
+@@ -209,10 +233,15 @@ LAVOutPixFmts CLAVPixFmtConverter::GetFilteredFormat(int index)
+     int actualIndex = -1;
+     for (int i = 0; i < LAVOutPixFmt_NB; ++i)
+     {
+-        if (m_pSettings->GetPixelFormat(pixFmtMap->lav_pix_fmts[i]))
++#ifdef DUSK_W9X
++        LAVOutPixFmts fmt = dusk_ordered(pixFmtMap->lav_pix_fmts, i);
++#else
++        LAVOutPixFmts fmt = pixFmtMap->lav_pix_fmts[i];
++#endif
++        if (m_pSettings->GetPixelFormat(fmt))
+             actualIndex++;
+         if (index == actualIndex)
+-            return pixFmtMap->lav_pix_fmts[i];
++            return fmt;
+     }
+ 
+     // If no format is enabled, we use the fallback formats to avoid catastrophic failure
 diff --git a/decoder/LAVVideo/LAVVideo.cpp b/decoder/LAVVideo/LAVVideo.cpp
-index 9f2d0ef6..2611198d 100644
+index 9f2d0ef6..e4247a21 100644
 --- a/decoder/LAVVideo/LAVVideo.cpp
 +++ b/decoder/LAVVideo/LAVVideo.cpp
 @@ -104,7 +104,7 @@ HRESULT CLAVVideo::CreateTrayIcon()
@@ -651,7 +719,21 @@ index 9f2d0ef6..2611198d 100644
      if (pGraph && !m_pTrayIcon && m_settings.TrayIcon)
      {
          CreateTrayIcon();
-@@ -439,7 +439,7 @@ STDMETHODIMP CLAVVideo::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+@@ -122,7 +122,13 @@ HRESULT CLAVVideo::LoadDefaults()
+ 
+     // Set Defaults
+     m_settings.StreamAR = 2;
++#ifdef DUSK_W9X
++    // Windows 9x runs on one CPU: decoder threads only add switching,
++    // buffering and latency.
++    m_settings.NumThreads = 1;
++#else
+     m_settings.NumThreads = 0;
++#endif
+     m_settings.DeintFieldOrder = DeintFieldOrder_Auto;
+     m_settings.DeintMode = DeintMode_Auto;
+     m_settings.RGBRange = 2; // Full range default
+@@ -439,7 +445,7 @@ STDMETHODIMP CLAVVideo::NonDelegatingQueryInterface(REFIID riid, void **ppv)
      *ppv = nullptr;
  
      return QI(ISpecifyPropertyPages) QI(ISpecifyPropertyPages2) QI(IPropertyBag) QI2(ILAVVideoSettings)
@@ -660,7 +742,7 @@ index 9f2d0ef6..2611198d 100644
  }
  
  // ISpecifyPropertyPages2
-@@ -535,7 +535,7 @@ CBasePin *CLAVVideo::GetPin(int n)
+@@ -535,7 +541,7 @@ CBasePin *CLAVVideo::GetPin(int n)
          else if ((m_pSubtitleInput && n == 3) || (!m_pSubtitleInput && n == 2))
              return m_pCCOutputPin;
      }
@@ -669,7 +751,7 @@ index 9f2d0ef6..2611198d 100644
  }
  
  HRESULT CLAVVideo::CheckInputType(const CMediaType *mtIn)
-@@ -895,7 +895,7 @@ HRESULT CLAVVideo::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
+@@ -895,7 +901,7 @@ HRESULT CLAVVideo::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
      {
          m_PixFmtConverter.SetOutputPixFmt(m_PixFmtConverter.GetOutputBySubtype(pmt->Subtype()));
      }
@@ -678,7 +760,7 @@ index 9f2d0ef6..2611198d 100644
  }
  
  HRESULT CLAVVideo::EndOfStream()
-@@ -910,7 +910,7 @@ HRESULT CLAVVideo::EndOfStream()
+@@ -910,7 +916,7 @@ HRESULT CLAVVideo::EndOfStream()
          m_pCCOutputPin->DeliverEndOfStream();
  
      DbgLog((LOG_TRACE, 1, L"EndOfStream finished, decoder flushed"));
@@ -687,7 +769,7 @@ index 9f2d0ef6..2611198d 100644
  }
  
  HRESULT CLAVVideo::EndOfSegment()
-@@ -945,7 +945,7 @@ HRESULT CLAVVideo::BeginFlush()
+@@ -945,7 +951,7 @@ HRESULT CLAVVideo::BeginFlush()
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverBeginFlush();
  
@@ -696,7 +778,7 @@ index 9f2d0ef6..2611198d 100644
  }
  
  HRESULT CLAVVideo::EndFlush()
-@@ -960,7 +960,7 @@ HRESULT CLAVVideo::EndFlush()
+@@ -960,7 +966,7 @@ HRESULT CLAVVideo::EndFlush()
          PerformFlush();
      }
  
@@ -705,7 +787,7 @@ index 9f2d0ef6..2611198d 100644
  
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverEndFlush();
-@@ -1015,7 +1015,7 @@ HRESULT CLAVVideo::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
+@@ -1015,7 +1021,7 @@ HRESULT CLAVVideo::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverNewSegment(tStart, tStop, dRate);
  
@@ -714,7 +796,7 @@ index 9f2d0ef6..2611198d 100644
  }
  
  HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
-@@ -1048,7 +1048,7 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1048,7 +1054,7 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
          if (guidFilter == CLSID_AVIDec)
              return VFW_E_TYPE_NOT_ACCEPTED;
      }
@@ -723,7 +805,7 @@ index 9f2d0ef6..2611198d 100644
  }
  
  HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
-@@ -1066,7 +1066,7 @@ HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
+@@ -1066,7 +1072,7 @@ HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
      {
          m_Decoder.BreakConnect();
      }
@@ -732,7 +814,7 @@ index 9f2d0ef6..2611198d 100644
  }
  
  HRESULT CLAVVideo::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
-@@ -1212,7 +1212,7 @@ STDMETHODIMP CLAVVideo::Stop()
+@@ -1212,7 +1218,7 @@ STDMETHODIMP CLAVVideo::Stop()
      }
  
      // actually perform the stop
