@@ -18,7 +18,7 @@ OPTIONS="
   --enable-zlib --enable-libdav1d
   --build-suffix=-lav"
 ./configure $OPTIONS \
-  --extra-cflags="-I$PREFIX/include -mfpmath=sse -mstackrealign -fno-tree-vectorize" \
+  --extra-cflags="-I$PREFIX/include -DDUSK_W9X -mfpmath=sse -mstackrealign -fno-tree-vectorize" \
   --extra-ldflags="-L$PREFIX/lib -static-libgcc -static" \
   --pkg-config-flags=--static "$@"
 make -j$(nproc)

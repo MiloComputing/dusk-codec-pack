@@ -1,0 +1,50 @@
+diff --git a/meson.build b/meson.build
+index accc0cd..43f6066 100644
+--- a/meson.build
++++ b/meson.build
+@@ -293,12 +293,8 @@ if cc.get_argument_syntax() != 'msvc'
+       '-Werror=missing-prototypes',
+       '-Wshorten-64-to-32',
+     ]
+-    if host_machine.cpu_family() == 'x86'
+-        optional_arguments += [
+-          '-msse2',
+-          '-mfpmath=sse',
+-        ]
+-    endif
++    # Dusk: no -msse2 here; Windows 98/Me builds target Pentium III.
++    # The SSSE3+ assembly is still picked at runtime by CPU detection.
+ else
+     optional_arguments += [
+       '-wd4028', # parameter different from declaration
+diff --git a/src/thread.h b/src/thread.h
+index 459aace..3b60fd8 100644
+--- a/src/thread.h
++++ b/src/thread.h
+@@ -88,7 +88,16 @@ static inline int pthread_mutex_init(pthread_mutex_t *const mutex,
+     return 0;
+ }
+ 
++#ifdef DUSK_W9X
++/* Dusk: frees w9xcompat's per-lock objects on Windows 9x (no-op on NT). */
++void WINAPI w9xcompat_srw_free(SRWLOCK *);
++void WINAPI w9xcompat_cv_free(CONDITION_VARIABLE *);
++#endif
++
+ static inline int pthread_mutex_destroy(pthread_mutex_t *const mutex) {
++#ifdef DUSK_W9X
++    w9xcompat_srw_free(mutex);
++#endif
+     return 0;
+ }
+ 
+@@ -110,6 +119,9 @@ static inline int pthread_cond_init(pthread_cond_t *const cond,
+ }
+ 
+ static inline int pthread_cond_destroy(pthread_cond_t *const cond) {
++#ifdef DUSK_W9X
++    w9xcompat_cv_free(cond);
++#endif
+     return 0;
+ }
+ 

@@ -1,3 +1,35 @@
+diff --git a/compat/w32pthreads.h b/compat/w32pthreads.h
+index 548c6085e9..934b3640d1 100644
+--- a/compat/w32pthreads.h
++++ b/compat/w32pthreads.h
+@@ -127,9 +127,17 @@ static inline int pthread_mutex_init(pthread_mutex_t *m, void* attr)
+     InitializeSRWLock(m);
+     return 0;
+ }
++#ifdef DUSK_W9X
++/* Dusk: frees w9xcompat's per-lock objects on Windows 9x (no-op on NT). */
++void WINAPI w9xcompat_srw_free(SRWLOCK *);
++void WINAPI w9xcompat_cv_free(CONDITION_VARIABLE *);
++#endif
+ static inline int pthread_mutex_destroy(pthread_mutex_t *m)
+ {
+     /* Unlocked SWR locks use no resources */
++#ifdef DUSK_W9X
++    w9xcompat_srw_free(m);
++#endif
+     return 0;
+ }
+ static inline int pthread_mutex_lock(pthread_mutex_t *m)
+@@ -170,6 +178,9 @@ static inline int pthread_cond_init(pthread_cond_t *cond, const void *unused_att
+ /* native condition variables do not destroy */
+ static inline int pthread_cond_destroy(pthread_cond_t *cond)
+ {
++#ifdef DUSK_W9X
++    w9xcompat_cv_free(cond);
++#endif
+     return 0;
+ }
+ 
 diff --git a/configure b/configure
 index 572f0e7390..db36af8f98 100755
 --- a/configure

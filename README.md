@@ -27,19 +27,27 @@ before release.
   `unicows.dll`, or to our own fallback. Added for Dusk: SRW locks,
   condition variables and `InitOnce*` (FFmpeg's and dav1d's threading),
   `getaddrinfo`/`freeaddrinfo` (FFmpeg networking), `GetThreadGroupAffinity`
-  (dav1d) and `WriteConsoleW`.
+  (dav1d), `WriteConsoleW`, the secure-CRT functions LAV uses, `_stat64`
+  (98 SE), and `MultiByteToWideChar`/`WideCharToMultiByte` wrappers (9x
+  accepts no flags with `CP_UTF8`). SRW locks and condition variables have
+  no destroy call, so `w9xcompat_srw_free`/`w9xcompat_cv_free` release the
+  objects behind them; Dusk's FFmpeg and dav1d call these from
+  `pthread_mutex_destroy`/`pthread_cond_destroy`.
 - **FFmpeg** (`patches/ffmpeg-w9x.patch`): no `bcrypt.dll` on 9x, so random
   bytes come from `RtlGenRandom` (advapi32, with a CryptoAPI fallback in
   w9xcompat). D3D11VA and DXVA2 are off.
-- **dav1d** (`patches/dav1d-no-sse2-baseline.patch`): dav1d builds its C code
+- **dav1d** (`patches/dav1d-w9x.patch`): dav1d builds its C code
   with `-msse2` on 32-bit x86, which would crash a Pentium III. Removed.
+  Its lock destroy calls free w9xcompat's objects.
 - **LAV Filters** (`patches/lavfilters-w9x.patch`): ported from MSVC to MinGW
   (no `__super`, SEH, MSVC inline asm, `goto` past initializations, `i64`
   literals, MSVC-only headers), hardware decoders (DXVA2, D3D11, CUVID,
   Quick Sync, WMV9 MFT, MSDK MVC) left out, filter names changed to Dusk.
-  SSE2/SSE4 pixel conversion files are built with those instruction sets but
-  only run after LAV's CPU check; `tools/sse2audit.py` verifies that no other
-  code in the binaries uses SSE2.
+  The pixel converters are built for SSE2, with their SSSE3/SSE4.1 functions
+  marked per function, and only run after LAV's CPU check;
+  `tools/sse2audit.py` reports the newest instruction set in each function.
+  Windows 9x defaults: YV12/YUY2 output offered first, one decoding thread,
+  16-bit audio.
 - **Headers** (`include-w9x/`): Windows SDK pieces MinGW lacks (VIDEOINFO
   helpers, DVD copy-protection and subpicture property sets, rate-change
   structs, `IAMExtendedSeeking`, media subtype GUIDs), a minimal ATL

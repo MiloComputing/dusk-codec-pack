@@ -223,3 +223,32 @@ BOOL WINAPI w9x_InitOnceComplete(LPINIT_ONCE once, DWORD flags, LPVOID ctx)
     InterlockedExchange((LONG *)&once->Ptr, (flags & INIT_ONCE_INIT_FAILED) ? IO_NEW : IO_DONE);
     return TRUE;
 }
+
+/* ---- releasing the lazily attached objects ----
+   SRW locks and condition variables have no destroy call, so the objects
+   above were never freed. On 9x a CRITICAL_SECTION also allocates an object
+   in the shared system arena, so a program that creates and drops many
+   locks (FFmpeg and dav1d do, per decoder) leaks system memory across the
+   whole boot. pthread_mutex_destroy/pthread_cond_destroy in Dusk's FFmpeg
+   and dav1d call these. They do nothing on NT, where the real APIs are used
+   and the pointer holds lock state, not one of our objects.
+   Only call them on an unlocked lock / a condition variable with no waiters. */
+void WINAPI w9xcompat_srw_free(PSRWLOCK l)
+{
+    void *p;
+    if (!l || !w9xu_is9x())
+        return;
+    p = InterlockedExchangePointer(&l->Ptr, NULL);
+    if (p)
+        cs_drop(p);
+}
+
+void WINAPI w9xcompat_cv_free(PCONDITION_VARIABLE v)
+{
+    void *p;
+    if (!v || !w9xu_is9x())
+        return;
+    p = InterlockedExchangePointer(&v->Ptr, NULL);
+    if (p)
+        cv_drop(p);
+}

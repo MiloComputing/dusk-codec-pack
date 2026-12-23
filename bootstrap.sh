@@ -31,7 +31,7 @@ fetch() {
   [ -d thirdparty/src/zlib ] || git clone -q --depth 1 --branch $ZLIB_TAG https://github.com/madler/zlib thirdparty/src/zlib
   if [ ! -d thirdparty/src/dav1d ]; then
     git clone -q --depth 1 --branch $DAV1D_TAG https://github.com/videolan/dav1d thirdparty/src/dav1d
-    git -C thirdparty/src/dav1d apply ../../../patches/dav1d-no-sse2-baseline.patch
+    git -C thirdparty/src/dav1d apply ../../../patches/dav1d-w9x.patch
   fi
 }
 
@@ -51,7 +51,7 @@ windres = 'i686-w64-mingw32-windres'
 nasm = 'nasm'
 pkg-config = 'pkg-config'
 [built-in options]
-c_args = ['-march=pentium3', '-mtune=pentium3', '-mfpmath=sse', '-mstackrealign']
+c_args = ['-DDUSK_W9X', '-march=pentium3', '-mtune=pentium3', '-mfpmath=sse', '-mstackrealign']
 cpp_args = ['-march=pentium3', '-mtune=pentium3', '-mfpmath=sse', '-mstackrealign']
 [host_machine]
 system = 'windows'
