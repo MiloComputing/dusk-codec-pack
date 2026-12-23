@@ -80,7 +80,7 @@ VID_PLAIN := $(filter-out $(SSE2_SRCS),$(VID_SRCS))
 $(OUT)/LAVVideo.ax: $(call obj,$(VID_PLAIN)) $(call obj,$(SSE2_SRCS)) $(OUT)/obj/decoder/LAVVideo/LAVVideo.res.o $(OUT)/libdsu.a $(OUT)/libbase.a
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LAV)/decoder/LAVVideo/LAVVideo.def $(FFLIBS) -lavformat-lav -lavcodec-lav -lavutil-lav -lswscale-lav -lavfilter-lav $(SYSLIBS)
 
-$(call obj,$(SSE2_SRCS)): XFLAGS := -msse2 -mssse3 -msse4.1
+$(call obj,$(SSE2_SRCS)): XFLAGS := -msse2
 
 $(OUT)/obj/%.o: $(LAV)/%.cpp $(wildcard $(DUSK)/include-w9x/*.h)
 	@mkdir -p $(dir $@)

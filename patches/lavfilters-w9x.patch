@@ -1083,6 +1083,64 @@ index e4dba794..2bb8e4a1 100644
  {
      HRESULT hr = S_OK;
      CUnknown *pInstance = CreateInstance<CLAVVideo>(nullptr, &hr);
+diff --git a/decoder/LAVVideo/pixconv/convert_direct.cpp b/decoder/LAVVideo/pixconv/convert_direct.cpp
+index 506d2ff1..2ef32058 100644
+--- a/decoder/LAVVideo/pixconv/convert_direct.cpp
++++ b/decoder/LAVVideo/pixconv/convert_direct.cpp
+@@ -25,7 +25,7 @@
+ #include "pixconv_sse2_templates.h"
+ 
+ // This function is only designed for NV12-like pixel formats, like NV12, P010, P016, ...
+-DECLARE_CONV_FUNC_IMPL(plane_copy_direct_nv12_sse4)
++DUSK_TARGET("sse4.1") DECLARE_CONV_FUNC_IMPL(plane_copy_direct_nv12_sse4)
+ {
+     const ptrdiff_t inStride = srcStride[0];
+     const ptrdiff_t outStride = dstStride[0];
+@@ -96,7 +96,7 @@ DECLARE_CONV_FUNC_IMPL(plane_copy_direct_nv12_sse4)
+     return S_OK;
+ }
+ 
+-DECLARE_CONV_FUNC_IMPL(plane_copy_direct_sse4)
++DUSK_TARGET("sse4.1") DECLARE_CONV_FUNC_IMPL(plane_copy_direct_sse4)
+ {
+     LAVOutPixFmtDesc desc = lav_pixfmt_desc[outputFormat];
+ 
+@@ -145,7 +145,7 @@ DECLARE_CONV_FUNC_IMPL(plane_copy_direct_sse4)
+     return S_OK;
+ }
+ 
+-DECLARE_CONV_FUNC_IMPL(convert_nv12_yv12_direct_sse4)
++DUSK_TARGET("sse4.1") DECLARE_CONV_FUNC_IMPL(convert_nv12_yv12_direct_sse4)
+ {
+     const ptrdiff_t inStride = srcStride[0];
+     const ptrdiff_t outStride = dstStride[0];
+@@ -244,7 +244,7 @@ DECLARE_CONV_FUNC_IMPL(convert_nv12_yv12_direct_sse4)
+     return S_OK;
+ }
+ 
+-DECLARE_CONV_FUNC_IMPL(convert_p010_nv12_direct_sse4)
++DUSK_TARGET("sse4.1") DECLARE_CONV_FUNC_IMPL(convert_p010_nv12_direct_sse4)
+ {
+     const ptrdiff_t inStride = srcStride[0];
+     const ptrdiff_t outStride = dstStride[0];
+@@ -383,7 +383,7 @@ DECLARE_CONV_FUNC_IMPL(convert_p010_nv12_direct_sse4)
+     return S_OK;
+ }
+ 
+-DECLARE_CONV_FUNC_IMPL(convert_y210_p210_direct_sse4)
++DUSK_TARGET("sse4.1") DECLARE_CONV_FUNC_IMPL(convert_y210_p210_direct_sse4)
+ {
+     const ptrdiff_t inStride = srcStride[0];
+     const ptrdiff_t outStride = dstStride[0];
+@@ -436,7 +436,7 @@ DECLARE_CONV_FUNC_IMPL(convert_y210_p210_direct_sse4)
+     return S_OK;
+ }
+ 
+-DECLARE_CONV_FUNC_IMPL(convert_yuy2_yv16_direct_sse4)
++DUSK_TARGET("sse4.1") DECLARE_CONV_FUNC_IMPL(convert_yuy2_yv16_direct_sse4)
+ {
+     const ptrdiff_t inStride = srcStride[0];
+     const ptrdiff_t outStride = dstStride[0];
 diff --git a/decoder/LAVVideo/pixconv/convert_generic.cpp b/decoder/LAVVideo/pixconv/convert_generic.cpp
 index f223ce5e..09eef0ea 100644
 --- a/decoder/LAVVideo/pixconv/convert_generic.cpp
@@ -1109,6 +1167,32 @@ index 4707d83a..f97c0809 100644
  {
      LAVOutPixFmtDesc desc = lav_pixfmt_desc[outputFormat];
  
+diff --git a/decoder/LAVVideo/pixconv/rgb2rgb_unscaled.cpp b/decoder/LAVVideo/pixconv/rgb2rgb_unscaled.cpp
+index 83fc57e0..38488228 100644
+--- a/decoder/LAVVideo/pixconv/rgb2rgb_unscaled.cpp
++++ b/decoder/LAVVideo/pixconv/rgb2rgb_unscaled.cpp
+@@ -24,7 +24,7 @@
+ #include "pixconv_internal.h"
+ #include "pixconv_sse2_templates.h"
+ 
+-DECLARE_CONV_FUNC_IMPL(convert_rgb48_rgb32_ssse3)
++DUSK_TARGET("ssse3") DECLARE_CONV_FUNC_IMPL(convert_rgb48_rgb32_ssse3)
+ {
+     const uint16_t *rgb = (const uint16_t *)src[0];
+     const ptrdiff_t inStride = srcStride[0] >> 1;
+diff --git a/decoder/LAVVideo/pixconv/yuv2yuv_unscaled.cpp b/decoder/LAVVideo/pixconv/yuv2yuv_unscaled.cpp
+index 81717e25..23a2286a 100644
+--- a/decoder/LAVVideo/pixconv/yuv2yuv_unscaled.cpp
++++ b/decoder/LAVVideo/pixconv/yuv2yuv_unscaled.cpp
+@@ -603,7 +603,7 @@ DECLARE_CONV_FUNC_IMPL(convert_p010_nv12_sse2)
+     return S_OK;
+ }
+ 
+-DECLARE_CONV_FUNC_IMPL(convert_y210_p210_sse4)
++DUSK_TARGET("sse4.1") DECLARE_CONV_FUNC_IMPL(convert_y210_p210_sse4)
+ {
+     const ptrdiff_t inStride = srcStride[0];
+     const ptrdiff_t outStride = dstStride[0];
 diff --git a/decoder/LAVVideo/subtitles/LAVSubtitleConsumer.cpp b/decoder/LAVVideo/subtitles/LAVSubtitleConsumer.cpp
 index 59463e13..19192cb8 100644
 --- a/decoder/LAVVideo/subtitles/LAVSubtitleConsumer.cpp

@@ -63,9 +63,10 @@ constexpr typename std::common_type<A, B>::type max(A a, B b) { return a < b ? b
 #include "dusk_dvdcopy.h"
 #include "dusk_sdkextra.h"
 #include "dusk_uuids.h"
-/* Mark one function as SSE2/SSE4.1 code in a file built for Pentium III.
+/* Mark one function as using a newer instruction set than the file it is
+   in (SSE2 in a Pentium III file, SSSE3/SSE4.1 in an SSE2 file).
    Callers must check the CPU first. */
-#if defined(__GNUC__) && !defined(__SSE2__)
+#if defined(__GNUC__)
 #define DUSK_TARGET(x) __attribute__((target(x)))
 #else
 #define DUSK_TARGET(x)
