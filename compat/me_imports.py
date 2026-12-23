@@ -69,7 +69,7 @@ def main():
     for a in args:
         if os.path.isdir(a):
             for r, _, fs in os.walk(a):
-                files += [os.path.join(r, f) for f in fs if f.lower().endswith(('.dll', '.exe'))]
+                files += [os.path.join(r, f) for f in fs if f.lower().endswith(('.dll', '.exe', '.ax', '.ocx'))]
         else:
             files.append(a)
     local = {os.path.basename(f).lower() for f in files}

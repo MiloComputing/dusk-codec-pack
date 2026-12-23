@@ -47,3 +47,16 @@ int WINAPI w9x_SHCreateDirectoryExW(HWND hwnd, LPCWSTR path, const SECURITY_ATTR
         return (int)GetLastError();
     return ERROR_SUCCESS;
 }
+
+/* SHGetFolderPathW: missing from 98 SE's shell32, a failing stub on Me.
+   Covers the plain CSIDL lookups through SHGetSpecialFolderPathA. */
+HRESULT WINAPI w9x_SHGetFolderPathW(HWND hwnd, int csidl, HANDLE token, DWORD flags, LPWSTR path)
+{
+    (void)token; (void)flags;
+    if (!path)
+        return E_INVALIDARG;
+    path[0] = 0;
+    if (!w9x_SHGetSpecialFolderPathW(hwnd, path, csidl & 0xff, (csidl & CSIDL_FLAG_CREATE) != 0))
+        return E_FAIL;
+    return S_OK;
+}

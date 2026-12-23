@@ -328,3 +328,21 @@ ws2_32     getaddrinfo                 f
 ws2_32     freeaddrinfo                f
 kernel32   lstrcmpW                    u
 user32     PostThreadMessageW          u
+# Dusk: LAV Filters and FFmpeg (found by the Windows Me VM test)
+msvcrt     strncpy_s                   f
+msvcrt     _strlwr_s                   f
+msvcrt     _itoa_s                     f
+msvcrt     strtok_s                    f
+msvcrt     wcscat_s                    f
+msvcrt     vswprintf_s                 f
+msvcrt     sscanf_s                    f
+msvcrt     swscanf_s                   f
+msvcrt     _stat64                     f
+msvcrt     _fstat64                    f
+msvcrt     _wstat64                    F
+advapi32   RegCreateKeyW               u
+advapi32   RegSetValueW                u
+user32     CreateDialogParamW          u
+user32     LoadStringW                 u
+user32     InsertMenuItemW             u
+shell32    SHGetFolderPathW            F
