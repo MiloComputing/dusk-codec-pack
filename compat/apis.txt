@@ -326,3 +326,5 @@ kernel32   GetThreadGroupAffinity      f
 kernel32   WriteConsoleW               F
 ws2_32     getaddrinfo                 f
 ws2_32     freeaddrinfo                f
+kernel32   lstrcmpW                    u
+user32     PostThreadMessageW          u
