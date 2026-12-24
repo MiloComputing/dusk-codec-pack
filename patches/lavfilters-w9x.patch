@@ -12,7 +12,7 @@ index b54ab388..91c6d703 100644
      index = -1;
      return 0;
 diff --git a/common/DSUtilLite/DShowUtil.cpp b/common/DSUtilLite/DShowUtil.cpp
-index 80910827..4ce26c62 100644
+index 80910827..c5e50250 100644
 --- a/common/DSUtilLite/DShowUtil.cpp
 +++ b/common/DSUtilLite/DShowUtil.cpp
 @@ -50,6 +50,7 @@ void SetThreadName(DWORD dwThreadID, LPCSTR szThreadName)
@@ -35,6 +35,46 @@ index 80910827..4ce26c62 100644
  }
  
  #ifdef DEBUG
+@@ -311,6 +317,24 @@ BSTR ConvertCharToBSTR(const char *sz)
+     return bstr;
+ }
+ 
++#ifdef DUSK_W9X
++BOOL IsDuskSplitterPin(IPin *pPin)
++{
++    static const GUID splitter = {0x171252A0, 0x8820, 0x4AFE, {0x9D, 0xF8, 0x5C, 0x92, 0xB2, 0xD6, 0x6B, 0x04}};
++    static const GUID source = {0xB98D13E7, 0x55DB, 0x4385, {0xA3, 0x3D, 0x09, 0xFD, 0x1B, 0xA2, 0x63, 0x38}};
++    BOOL ret = FALSE;
++    IBaseFilter *pFilter = GetFilterFromPin(pPin);
++    if (pFilter)
++    {
++        CLSID clsid = GUID_NULL;
++        if (SUCCEEDED(pFilter->GetClassID(&clsid)))
++            ret = (clsid == splitter || clsid == source);
++        SafeRelease(&pFilter);
++    }
++    return ret;
++}
++#endif
++
+ IBaseFilter *GetFilterFromPin(IPin *pPin)
+ {
+     CheckPointer(pPin, nullptr);
+diff --git a/common/DSUtilLite/DShowUtil.h b/common/DSUtilLite/DShowUtil.h
+index 14794dd9..2af21e56 100644
+--- a/common/DSUtilLite/DShowUtil.h
++++ b/common/DSUtilLite/DShowUtil.h
+@@ -130,6 +130,10 @@ extern IBaseFilter *FindFilter(const GUID &clsid, IFilterGraph *pFG);
+ extern BOOL FilterInGraph(const GUID &clsid, IFilterGraph *pFG);
+ extern BOOL FilterInGraphWithInputSubtype(const GUID &clsid, IFilterGraph *pFG, const GUID &clsidSubtype);
+ extern IBaseFilter *GetFilterFromPin(IPin *pPin);
++#ifdef DUSK_W9X
++// TRUE if pPin belongs to Dusk Splitter or Dusk Splitter Source.
++extern BOOL IsDuskSplitterPin(IPin *pPin);
++#endif
+ extern HRESULT NukeDownstream(IFilterGraph *pGraph, IPin *pPin);
+ extern HRESULT NukeDownstream(IFilterGraph *pGraph, IBaseFilter *pFilter);
+ extern HRESULT FindIntefaceInGraph(IPin *pPin, REFIID refiid, void **pUnknown);
 diff --git a/common/DSUtilLite/DeCSS/CSSauth.cpp b/common/DSUtilLite/DeCSS/CSSauth.cpp
 index 16e8213c..e7127872 100644
 --- a/common/DSUtilLite/DeCSS/CSSauth.cpp
@@ -358,7 +398,7 @@ index 0afa2600..1694147a 100644
          rtStop += rtDelay;
      }
 diff --git a/decoder/LAVAudio/LAVAudio.cpp b/decoder/LAVAudio/LAVAudio.cpp
-index 6ccaadc7..680bb1bc 100644
+index 6ccaadc7..cc0ed2d0 100644
 --- a/decoder/LAVAudio/LAVAudio.cpp
 +++ b/decoder/LAVAudio/LAVAudio.cpp
 @@ -128,7 +128,7 @@ STDMETHODIMP CLAVAudio::CreateTrayIcon()
@@ -394,7 +434,24 @@ index 6ccaadc7..680bb1bc 100644
  }
  
  // ISpecifyPropertyPages2
-@@ -1671,7 +1679,7 @@ HRESULT CLAVAudio::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
+@@ -1005,6 +1013,16 @@ HRESULT CLAVAudio::GetChannelVolumeAverage(WORD nChannel, float *pfDb)
+ // CTransformFilter
+ HRESULT CLAVAudio::CheckInputType(const CMediaType *mtIn)
+ {
++#ifdef DUSK_W9X
++    if (!m_bFromDuskSplitter)
++    {
++        AVCodecID codec = FindCodecId(mtIn);
++        if (codec == AV_CODEC_ID_MP1 || codec == AV_CODEC_ID_MP2 || codec == AV_CODEC_ID_MP3 ||
++            (codec >= AV_CODEC_ID_FIRST_AUDIO && codec < AV_CODEC_ID_ADPCM_IMA_QT) ||
++            mtIn->subtype == MEDIASUBTYPE_PCM || mtIn->subtype == MEDIASUBTYPE_IEEE_FLOAT)
++            return VFW_E_TYPE_NOT_ACCEPTED;
++    }
++#endif
+     for (UINT i = 0; i < sudPinTypesInCount; i++)
+     {
+         if (*sudPinTypesIn[i].clsMajorType == mtIn->majortype && *sudPinTypesIn[i].clsMinorType == mtIn->subtype &&
+@@ -1671,7 +1689,7 @@ HRESULT CLAVAudio::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
          m_bDVDPlayback = (pmt->majortype == MEDIATYPE_DVD_ENCRYPTED_PACK || pmt->majortype == MEDIATYPE_MPEG2_PACK ||
                            pmt->majortype == MEDIATYPE_MPEG2_PES);
      }
@@ -403,16 +460,20 @@ index 6ccaadc7..680bb1bc 100644
  }
  
  HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
-@@ -1685,7 +1693,7 @@ HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1684,8 +1702,11 @@ HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+ 
          // TODO: Check if the upstream source filter is LAVFSplitter, and store that somewhere
          // Validate that this is called before any media type negotiation
++#ifdef DUSK_W9X
++        m_bFromDuskSplitter = IsDuskSplitterPin(pPin);
++#endif
      }
 -    return __super::CheckConnect(dir, pPin);
 +    return CTransformFilter::CheckConnect(dir, pPin);
  }
  
  HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
-@@ -1714,7 +1722,7 @@ HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
+@@ -1714,7 +1735,7 @@ HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
                  BitstreamFallbackToPCM();
          }
      }
@@ -421,7 +482,7 @@ index 6ccaadc7..680bb1bc 100644
  }
  
  HRESULT CLAVAudio::EndOfStream()
-@@ -1727,7 +1735,7 @@ HRESULT CLAVAudio::EndOfStream()
+@@ -1727,7 +1748,7 @@ HRESULT CLAVAudio::EndOfStream()
      ProcessBuffer(nullptr, TRUE);
  
      FlushOutput(TRUE);
@@ -430,7 +491,7 @@ index 6ccaadc7..680bb1bc 100644
  }
  
  HRESULT CLAVAudio::PerformFlush()
-@@ -1756,7 +1764,7 @@ HRESULT CLAVAudio::BeginFlush()
+@@ -1756,7 +1777,7 @@ HRESULT CLAVAudio::BeginFlush()
  {
      DbgLog((LOG_TRACE, 10, L"CLAVAudio::BeginFlush()"));
      m_bFlushing = TRUE;
@@ -439,7 +500,7 @@ index 6ccaadc7..680bb1bc 100644
  }
  
  HRESULT CLAVAudio::EndFlush()
-@@ -1767,7 +1775,7 @@ HRESULT CLAVAudio::EndFlush()
+@@ -1767,7 +1788,7 @@ HRESULT CLAVAudio::EndFlush()
      if (m_bDVDPlayback)
          PerformFlush();
  
@@ -448,7 +509,7 @@ index 6ccaadc7..680bb1bc 100644
      m_bFlushing = FALSE;
      return hr;
  }
-@@ -1783,7 +1791,7 @@ HRESULT CLAVAudio::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
+@@ -1783,7 +1804,7 @@ HRESULT CLAVAudio::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
          m_dRate = dRate;
      else
          m_dRate = 1.0;
@@ -457,7 +518,7 @@ index 6ccaadc7..680bb1bc 100644
  }
  
  HRESULT CLAVAudio::FlushDecoder()
-@@ -2861,7 +2869,7 @@ HRESULT CLAVAudio::Deliver(BufferDetails &buffer)
+@@ -2861,7 +2882,7 @@ HRESULT CLAVAudio::Deliver(BufferDetails &buffer)
  
      if (m_settings.AudioDelayEnabled)
      {
@@ -466,7 +527,7 @@ index 6ccaadc7..680bb1bc 100644
          rtStart += rtDelay;
          rtStop += rtDelay;
      }
-@@ -2894,5 +2902,5 @@ HRESULT CLAVAudio::BreakConnect(PIN_DIRECTION dir)
+@@ -2894,5 +2915,5 @@ HRESULT CLAVAudio::BreakConnect(PIN_DIRECTION dir)
      {
          ffmpeg_shutdown();
      }
@@ -474,7 +535,7 @@ index 6ccaadc7..680bb1bc 100644
 +    return CTransformFilter::BreakConnect(dir);
  }
 diff --git a/decoder/LAVAudio/LAVAudio.h b/decoder/LAVAudio/LAVAudio.h
-index 110f8f0c..6d59a7e6 100644
+index 110f8f0c..fbb292d3 100644
 --- a/decoder/LAVAudio/LAVAudio.h
 +++ b/decoder/LAVAudio/LAVAudio.h
 @@ -41,7 +41,7 @@
@@ -485,6 +546,19 @@ index 110f8f0c..6d59a7e6 100644
 +#define MAX_JITTER_DESYNC 100000LL
  
  #define MAX_VOLUME_STAT_CHANNEL 8
+ 
+@@ -162,6 +162,12 @@ class __declspec(uuid("E8E73B6B-4CB3-44A4-BE99-4F7BCB96E491")) CLAVAudio
+ 
+     // Optional Overrides
+     HRESULT CheckConnect(PIN_DIRECTION dir, IPin *pPin);
++#ifdef DUSK_W9X
++    // Windows 9x: MPEG-1, MP3 and PCM arriving from another splitter (the
++    // Windows MPEG-1 Stream Splitter or Wave Parser) are left to Windows'
++    // own decoders. Set in CheckConnect, used in CheckInputType.
++    BOOL m_bFromDuskSplitter = TRUE;
++#endif
+     HRESULT CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin);
+     HRESULT SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt);
  
 diff --git a/decoder/LAVAudio/Media.h b/decoder/LAVAudio/Media.h
 index f6a404eb..150246b6 100644
@@ -707,7 +781,7 @@ index 7317a46e..e9455122 100644
  
      // If no format is enabled, we use the fallback formats to avoid catastrophic failure
 diff --git a/decoder/LAVVideo/LAVVideo.cpp b/decoder/LAVVideo/LAVVideo.cpp
-index 9f2d0ef6..e4247a21 100644
+index 9f2d0ef6..d47a5940 100644
 --- a/decoder/LAVVideo/LAVVideo.cpp
 +++ b/decoder/LAVVideo/LAVVideo.cpp
 @@ -104,7 +104,7 @@ HRESULT CLAVVideo::CreateTrayIcon()
@@ -742,7 +816,7 @@ index 9f2d0ef6..e4247a21 100644
  }
  
  // ISpecifyPropertyPages2
-@@ -535,7 +541,7 @@ CBasePin *CLAVVideo::GetPin(int n)
+@@ -535,11 +541,15 @@ CBasePin *CLAVVideo::GetPin(int n)
          else if ((m_pSubtitleInput && n == 3) || (!m_pSubtitleInput && n == 2))
              return m_pCCOutputPin;
      }
@@ -751,7 +825,15 @@ index 9f2d0ef6..e4247a21 100644
  }
  
  HRESULT CLAVVideo::CheckInputType(const CMediaType *mtIn)
-@@ -895,7 +901,7 @@ HRESULT CLAVVideo::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
+ {
++#ifdef DUSK_W9X
++    if (!m_bFromDuskSplitter && FindCodecId(mtIn) == AV_CODEC_ID_MPEG1VIDEO)
++        return VFW_E_TYPE_NOT_ACCEPTED;
++#endif
+     for (UINT i = 0; i < sudPinTypesInCount; i++)
+     {
+         if (*sudPinTypesIn[i].clsMajorType == mtIn->majortype && *sudPinTypesIn[i].clsMinorType == mtIn->subtype &&
+@@ -895,7 +905,7 @@ HRESULT CLAVVideo::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
      {
          m_PixFmtConverter.SetOutputPixFmt(m_PixFmtConverter.GetOutputBySubtype(pmt->Subtype()));
      }
@@ -760,7 +842,7 @@ index 9f2d0ef6..e4247a21 100644
  }
  
  HRESULT CLAVVideo::EndOfStream()
-@@ -910,7 +916,7 @@ HRESULT CLAVVideo::EndOfStream()
+@@ -910,7 +920,7 @@ HRESULT CLAVVideo::EndOfStream()
          m_pCCOutputPin->DeliverEndOfStream();
  
      DbgLog((LOG_TRACE, 1, L"EndOfStream finished, decoder flushed"));
@@ -769,7 +851,7 @@ index 9f2d0ef6..e4247a21 100644
  }
  
  HRESULT CLAVVideo::EndOfSegment()
-@@ -945,7 +951,7 @@ HRESULT CLAVVideo::BeginFlush()
+@@ -945,7 +955,7 @@ HRESULT CLAVVideo::BeginFlush()
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverBeginFlush();
  
@@ -778,7 +860,7 @@ index 9f2d0ef6..e4247a21 100644
  }
  
  HRESULT CLAVVideo::EndFlush()
-@@ -960,7 +966,7 @@ HRESULT CLAVVideo::EndFlush()
+@@ -960,7 +970,7 @@ HRESULT CLAVVideo::EndFlush()
          PerformFlush();
      }
  
@@ -787,7 +869,7 @@ index 9f2d0ef6..e4247a21 100644
  
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverEndFlush();
-@@ -1015,7 +1021,7 @@ HRESULT CLAVVideo::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
+@@ -1015,7 +1025,7 @@ HRESULT CLAVVideo::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverNewSegment(tStart, tStop, dRate);
  
@@ -796,7 +878,17 @@ index 9f2d0ef6..e4247a21 100644
  }
  
  HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
-@@ -1048,7 +1054,7 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1030,6 +1040,9 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+             DbgLog((LOG_TRACE, 10, L"CLAVVideo::CheckConnect(): LAVVideo is already in this graph branch, aborting."));
+             return E_FAIL;
+         }
++#ifdef DUSK_W9X
++        m_bFromDuskSplitter = IsDuskSplitterPin(pPin);
++#endif
+     }
+     else if (dir == PINDIR_OUTPUT)
+     {
+@@ -1048,7 +1061,7 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
          if (guidFilter == CLSID_AVIDec)
              return VFW_E_TYPE_NOT_ACCEPTED;
      }
@@ -805,7 +897,7 @@ index 9f2d0ef6..e4247a21 100644
  }
  
  HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
-@@ -1066,7 +1072,7 @@ HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
+@@ -1066,7 +1079,7 @@ HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
      {
          m_Decoder.BreakConnect();
      }
@@ -814,7 +906,7 @@ index 9f2d0ef6..e4247a21 100644
  }
  
  HRESULT CLAVVideo::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
-@@ -1212,7 +1218,7 @@ STDMETHODIMP CLAVVideo::Stop()
+@@ -1212,7 +1225,7 @@ STDMETHODIMP CLAVVideo::Stop()
      }
  
      // actually perform the stop
@@ -823,6 +915,23 @@ index 9f2d0ef6..e4247a21 100644
  
      // unblock delivery again, if we continue receiving frames
      m_bFlushing = FALSE;
+diff --git a/decoder/LAVVideo/LAVVideo.h b/decoder/LAVVideo/LAVVideo.h
+index 28e2929a..0b095dac 100644
+--- a/decoder/LAVVideo/LAVVideo.h
++++ b/decoder/LAVVideo/LAVVideo.h
+@@ -169,6 +169,12 @@ class __declspec(uuid("EE30215D-164F-4A92-A4EB-9D4C13390F9F")) CLAVVideo
+     HRESULT Receive(IMediaSample *pIn);
+ 
+     HRESULT CheckConnect(PIN_DIRECTION dir, IPin *pPin);
++#ifdef DUSK_W9X
++    // Windows 9x: MPEG-1, MP3 and PCM arriving from another splitter (the
++    // Windows MPEG-1 Stream Splitter or Wave Parser) are left to Windows'
++    // own decoders. Set in CheckConnect, used in CheckInputType.
++    BOOL m_bFromDuskSplitter = TRUE;
++#endif
+     HRESULT BreakConnect(PIN_DIRECTION dir);
+     HRESULT CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin);
+ 
 diff --git a/decoder/LAVVideo/Media.cpp b/decoder/LAVVideo/Media.cpp
 index 7459ab60..58f75e2e 100644
 --- a/decoder/LAVVideo/Media.cpp
@@ -1445,7 +1554,7 @@ index 9e0c076e..b1c3e794 100644
              streamInfo = nullptr;
              pid = 0;
 diff --git a/demuxer/Demuxers/LAVFDemuxer.cpp b/demuxer/Demuxers/LAVFDemuxer.cpp
-index ca9bd4c4..0457fc44 100644
+index ca9bd4c4..022fd4fc 100644
 --- a/demuxer/Demuxers/LAVFDemuxer.cpp
 +++ b/demuxer/Demuxers/LAVFDemuxer.cpp
 @@ -139,7 +139,7 @@ STDMETHODIMP CLAVFDemuxer::NonDelegatingQueryInterface(REFIID riid, void **ppv)
@@ -1467,7 +1576,33 @@ index ca9bd4c4..0457fc44 100644
      av_dict_set(&options, "icy", "1", 0);               // request ICY metadata
      av_dict_set(&options, "advanced_editlist", "0", 0); // disable broken mov editlist handling
      av_dict_set(&options, "reconnect", "1", 0);         // for http, reconnect if we get disconnected
-@@ -772,7 +773,8 @@ STDMETHODIMP CLAVFDemuxer::InitAVFormat(LPCOLESTR pszFileName, BOOL bForce)
+@@ -762,6 +763,25 @@ STDMETHODIMP CLAVFDemuxer::InitAVFormat(LPCOLESTR pszFileName, BOOL bForce)
+             time(nullptr) - m_timeOpening));
+     m_timeOpening = 0;
+ 
++#ifdef DUSK_W9X
++    // Windows 9x: an MPEG program stream holding only MPEG-1 video and
++    // MPEG-1 audio (an MPEG-1 system stream, .mpg/.dat) is left to the
++    // Windows MPEG-1 Stream Splitter. Anything with MPEG-2 video, AC-3,
++    // LPCM or subtitles stays with Dusk.
++    if (!bForce && strcmp(m_pszInputFormat, "mpeg") == 0 && m_avFormat->nb_streams > 0)
++    {
++        BOOL mpeg1 = TRUE;
++        for (unsigned i = 0; i < m_avFormat->nb_streams && mpeg1; i++)
++        {
++            enum AVCodecID id = m_avFormat->streams[i]->codecpar->codec_id;
++            if (id != AV_CODEC_ID_MPEG1VIDEO && id != AV_CODEC_ID_MP1 && id != AV_CODEC_ID_MP2 && id != AV_CODEC_ID_MP3)
++                mpeg1 = FALSE;
++        }
++        if (mpeg1)
++            return E_FAIL;
++    }
++#endif
++
+     // Check if this is a m2ts in a BD structure, and if it is, read some extra stream properties out of the CLPI files
+     if (m_pBluRay)
+     {
+@@ -772,7 +792,8 @@ STDMETHODIMP CLAVFDemuxer::InitAVFormat(LPCOLESTR pszFileName, BOOL bForce)
          CheckBDM2TSCPLI(pszFileName);
      }
  
@@ -1477,7 +1612,7 @@ index ca9bd4c4..0457fc44 100644
      if (av_opt_get(m_avFormat, "icy_metadata_headers", AV_OPT_SEARCH_CHILDREN, (uint8_t **)&icy_headers) >= 0 &&
          icy_headers && strlen(icy_headers) > 0)
      {
-@@ -1026,7 +1028,7 @@ HRESULT CLAVFDemuxer::SetActiveStream(StreamType type, int pid)
+@@ -1026,7 +1047,7 @@ HRESULT CLAVFDemuxer::SetActiveStream(StreamType type, int pid)
      if (type == audio)
          UpdateForcedSubtitleStream(pid);
  
@@ -1527,7 +1662,7 @@ index 0474f9cc..d06960d7 100644
          return hr;
      }
 diff --git a/demuxer/LAVSplitter/LAVSplitter.cpp b/demuxer/LAVSplitter/LAVSplitter.cpp
-index 37d2c7aa..fbc46087 100644
+index 37d2c7aa..358be6d3 100644
 --- a/demuxer/LAVSplitter/LAVSplitter.cpp
 +++ b/demuxer/LAVSplitter/LAVSplitter.cpp
 @@ -108,7 +108,7 @@ STDMETHODIMP CLAVSplitter::CreateTrayIcon()
@@ -1539,7 +1674,21 @@ index 37d2c7aa..fbc46087 100644
      if (pGraph && !m_pTrayIcon && m_settings.TrayIcon)
      {
          CreateTrayIcon();
-@@ -334,7 +334,7 @@ STDMETHODIMP CLAVSplitter::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+@@ -123,6 +123,13 @@ STDMETHODIMP CLAVSplitter::JoinFilterGraph(IFilterGraph *pGraph, LPCWSTR pName)
+ // Default overrides for input formats
+ static BOOL get_iformat_default(std::string name)
+ {
++#ifdef DUSK_W9X
++    // Windows 9x plays these with its own Wave Parser and MPEG-1 Stream
++    // Splitter; leave them to Windows. (MPEG-1 system streams in "mpeg"
++    // are refused in CLAVFDemuxer::InitAVFormat, MPEG-2 ones still play.)
++    if (name == "wav" || name == "mp3")
++        return FALSE;
++#endif
+     return TRUE;
+ }
+ 
+@@ -334,7 +341,7 @@ STDMETHODIMP CLAVSplitter::NonDelegatingQueryInterface(REFIID riid, void **ppv)
      }
  
      return QI(IMediaSeeking) QI(IAMStreamSelect) QI(ISpecifyPropertyPages) QI(ISpecifyPropertyPages2) QI2(ILAVFSettings)
@@ -1548,7 +1697,7 @@ index 37d2c7aa..fbc46087 100644
  }
  
  // ISpecifyPropertyPages2
-@@ -486,7 +486,7 @@ STDMETHODIMP CLAVSplitter::GetClassID(CLSID *pClsID)
+@@ -486,7 +493,7 @@ STDMETHODIMP CLAVSplitter::GetClassID(CLSID *pClsID)
      }
      else
      {
@@ -1557,7 +1706,7 @@ index 37d2c7aa..fbc46087 100644
      }
  }
  
-@@ -1005,7 +1005,7 @@ STDMETHODIMP CLAVSplitter::Stop()
+@@ -1005,7 +1012,7 @@ STDMETHODIMP CLAVSplitter::Stop()
          m_pDemuxer->AbortOpening(0);
  
      HRESULT hr;
@@ -1566,7 +1715,7 @@ index 37d2c7aa..fbc46087 100644
      {
          return hr;
      }
-@@ -1021,7 +1021,7 @@ STDMETHODIMP CLAVSplitter::Pause()
+@@ -1021,7 +1028,7 @@ STDMETHODIMP CLAVSplitter::Pause()
      FILTER_STATE fs = m_State;
  
      HRESULT hr;
@@ -1575,7 +1724,7 @@ index 37d2c7aa..fbc46087 100644
      {
          return hr;
      }
-@@ -1049,7 +1049,7 @@ STDMETHODIMP CLAVSplitter::Run(REFERENCE_TIME tStart)
+@@ -1049,7 +1056,7 @@ STDMETHODIMP CLAVSplitter::Run(REFERENCE_TIME tStart)
      CAutoLock cAutoLock(this);
  
      HRESULT hr;
@@ -1584,7 +1733,7 @@ index 37d2c7aa..fbc46087 100644
      {
          return hr;
      }
-@@ -1417,15 +1417,18 @@ STDMETHODIMP CLAVSplitter::RenameOutputPin(DWORD TrackNumSrc, DWORD TrackNumDst,
+@@ -1417,15 +1424,18 @@ STDMETHODIMP CLAVSplitter::RenameOutputPin(DWORD TrackNumSrc, DWORD TrackNumDst,
              DbgLog((LOG_ERROR, 10, L"::RenameOutputPin(): QueryPinInfo failed (hr %x)", hr));
          }
  
@@ -1606,7 +1755,7 @@ index 37d2c7aa..fbc46087 100644
  
          if (!pPin->IsVideoPin() && SUCCEEDED(hr) && pInfo.pFilter)
          {
-@@ -2255,5 +2258,5 @@ STDMETHODIMP CLAVSplitterSource::NonDelegatingQueryInterface(REFIID riid, void *
+@@ -2255,5 +2265,5 @@ STDMETHODIMP CLAVSplitterSource::NonDelegatingQueryInterface(REFIID riid, void *
  
      *ppv = nullptr;
  

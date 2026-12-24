@@ -84,6 +84,9 @@ $(call obj,$(SSE2_SRCS)): XFLAGS := -msse2
 
 $(OUT)/obj/%.o: $(LAV)/%.cpp $(wildcard $(DUSK)/include-w9x/*.h)
 	@mkdir -p $(dir $@)
-	$(CXX) -I$(dir $<) -I$(LAV)/$(firstword $(subst /, ,$*))/$(word 2,$(subst /, ,$*)) $(CXXFLAGS) $(XFLAGS) -c $< -o $@
+	$(CXX) -I$(dir $<) -I$(LAV)/$(firstword $(subst /, ,$*))/$(word 2,$(subst /, ,$*)) $(CXXFLAGS) $(XFLAGS) -MMD -MP -c $< -o $@
 
 .PHONY: all
+
+# header dependencies (a changed class layout must rebuild every user)
+-include $(shell find $(OUT)/obj -name '*.d' 2>/dev/null)
