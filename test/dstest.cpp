@@ -1,5 +1,6 @@
 // Dusk Filters smoke test: Dusk Splitter -> Dusk Video/Audio -> counting renderers.
-// dstest.exe <dir with .ax files> <media file> [rgb|dsound]
+// dstest.exe <dir with .ax files> <media file> [rgb|dsound|loadonly]
+// "loadonly": load the three filters (and with them the FFmpeg DLLs), then exit.
 // "rgb": the video sink accepts only RGB32, as a renderer without a YUV
 // overlay would, so the timing includes Dusk Video's RGB conversion.
 // "dsound": audio goes to the real DirectSound Renderer and the graph runs
@@ -136,6 +137,8 @@ int main(int argc, char **argv)
         printf("load failed, err %lu\n", GetLastError());
     if (!spl || !vid || !aud)
         return 1;
+    if (argc > 3 && !lstrcmpiA(argv[3], "loadonly"))
+        return 0;
 
     IGraphBuilder *gb = NULL;
     HRESULT hr = CoCreateInstance(CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER, IID_IGraphBuilder, (void **)&gb);
