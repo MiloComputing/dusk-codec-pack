@@ -614,19 +614,38 @@ index 3bac9f56..a668ef47 100644
      if (ret < 0)
      {
 diff --git a/decoder/LAVAudio/dllmain.cpp b/decoder/LAVAudio/dllmain.cpp
-index d765df18..5f7f2bb1 100644
+index d765df18..a870539c 100644
 --- a/decoder/LAVAudio/dllmain.cpp
 +++ b/decoder/LAVAudio/dllmain.cpp
-@@ -46,7 +46,7 @@ const AMOVIESETUP_PIN sudpPinsAudioDec[] = {{L"Input", FALSE, FALSE, FALSE, FALS
+@@ -27,6 +27,16 @@
+ 
+ #include "stdafx.h"
+ 
++#ifdef DUSK_W9X
++// Windows 9x: above Microsoft's own decoders (MPEG Video Decoder
++// 0x40000001, MPEG Layer-3 Decoder 0x05FFFFFF), so streams from Dusk
++// Splitter are decoded by Dusk. Dusk Video/Audio refuse MPEG-1, MP3 and
++// PCM from Windows' own splitters, so those still go to Windows' decoders.
++#define DUSK_DECODER_MERIT 0x40000002
++#else
++#define DUSK_DECODER_MERIT (MERIT_PREFERRED + 3)
++#endif
++
+ // Initialize the GUIDs
+ #include <InitGuid.h>
+ 
+@@ -46,8 +56,8 @@ const AMOVIESETUP_PIN sudpPinsAudioDec[] = {{L"Input", FALSE, FALSE, FALSE, FALS
                                               CLAVAudio::sudPinTypesOutCount, CLAVAudio::sudPinTypesOut}};
  
  const AMOVIESETUP_FILTER sudFilterReg = {&__uuidof(CLAVAudio), // filter clsid
 -                                         L"LAV Audio Decoder", // filter name
+-                                         MERIT_PREFERRED + 3,  // merit
 +                                         L"Dusk Audio Decoder", // filter name
-                                          MERIT_PREFERRED + 3,  // merit
++                                         DUSK_DECODER_MERIT,  // merit
                                           countof(sudpPinsAudioDec), sudpPinsAudioDec, CLSID_LegacyAmFilterCategory};
  
-@@ -58,10 +58,10 @@ CFactoryTemplate g_Templates[] = {
+ // --- COM factory table and registration code --------------
+@@ -58,10 +68,10 @@ CFactoryTemplate g_Templates[] = {
      // one entry for each CoCreate-able object
      {sudFilterReg.strName, sudFilterReg.clsID, CreateInstance<CLAVAudio>, nullptr, &sudFilterReg},
      // This entry is for the property page.
@@ -641,7 +660,7 @@ index d765df18..5f7f2bb1 100644
  int g_cTemplates = sizeof(g_Templates) / sizeof(g_Templates[0]);
  
  // self-registration entrypoint
-@@ -81,12 +81,12 @@ STDAPI DllUnregisterServer()
+@@ -81,12 +91,12 @@ STDAPI DllUnregisterServer()
  // classes we will be sure that both the C/C++ runtimes and the base classes are initialized
  // correctly
  extern "C" BOOL WINAPI DllEntryPoint(HINSTANCE, ULONG, LPVOID);
@@ -1236,19 +1255,38 @@ index 3c861e59..63c44e1e 100644
  
  STDMETHODIMP CDecWMV9MFT::EndOfStream()
 diff --git a/decoder/LAVVideo/dllmain.cpp b/decoder/LAVVideo/dllmain.cpp
-index e4dba794..2bb8e4a1 100644
+index e4dba794..2a502e88 100644
 --- a/decoder/LAVVideo/dllmain.cpp
 +++ b/decoder/LAVVideo/dllmain.cpp
-@@ -47,7 +47,7 @@ const AMOVIESETUP_PIN sudpPinsVideoDec[] = {{L"Input", FALSE, FALSE, FALSE, FALS
+@@ -27,6 +27,16 @@
+ 
+ #include "stdafx.h"
+ 
++#ifdef DUSK_W9X
++// Windows 9x: above Microsoft's own decoders (MPEG Video Decoder
++// 0x40000001, MPEG Layer-3 Decoder 0x05FFFFFF), so streams from Dusk
++// Splitter are decoded by Dusk. Dusk Video/Audio refuse MPEG-1, MP3 and
++// PCM from Windows' own splitters, so those still go to Windows' decoders.
++#define DUSK_DECODER_MERIT 0x40000002
++#else
++#define DUSK_DECODER_MERIT (MERIT_PREFERRED + 3)
++#endif
++
+ // Initialize the GUIDs
+ #include <InitGuid.h>
+ 
+@@ -47,8 +57,8 @@ const AMOVIESETUP_PIN sudpPinsVideoDec[] = {{L"Input", FALSE, FALSE, FALSE, FALS
                                               CLAVVideo::sudPinTypesOutCount, CLAVVideo::sudPinTypesOut}};
  
  const AMOVIESETUP_FILTER sudFilterReg = {&__uuidof(CLAVVideo), // filter clsid
 -                                         L"LAV Video Decoder", // filter name
+-                                         MERIT_PREFERRED + 3,  // merit
 +                                         L"Dusk Video Decoder", // filter name
-                                          MERIT_PREFERRED + 3,  // merit
++                                         DUSK_DECODER_MERIT,  // merit
                                           countof(sudpPinsVideoDec), sudpPinsVideoDec, CLSID_LegacyAmFilterCategory};
  
-@@ -59,8 +59,8 @@ CFactoryTemplate g_Templates[] = {
+ // --- COM factory table and registration code --------------
+@@ -59,8 +69,8 @@ CFactoryTemplate g_Templates[] = {
      // one entry for each CoCreate-able object
      {sudFilterReg.strName, sudFilterReg.clsID, CreateInstance<CLAVVideo>, nullptr, &sudFilterReg},
      // This entry is for the property page.
@@ -1259,7 +1297,7 @@ index e4dba794..2bb8e4a1 100644
  int g_cTemplates = sizeof(g_Templates) / sizeof(g_Templates[0]);
  
  // self-registration entrypoint
-@@ -80,12 +80,12 @@ STDAPI DllUnregisterServer()
+@@ -80,12 +90,12 @@ STDAPI DllUnregisterServer()
  // classes we will be sure that both the C/C++ runtimes and the base classes are initialized
  // correctly
  extern "C" BOOL WINAPI DllEntryPoint(HINSTANCE, ULONG, LPVOID);
