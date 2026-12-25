@@ -800,7 +800,7 @@ index 7317a46e..e9455122 100644
  
      // If no format is enabled, we use the fallback formats to avoid catastrophic failure
 diff --git a/decoder/LAVVideo/LAVVideo.cpp b/decoder/LAVVideo/LAVVideo.cpp
-index 9f2d0ef6..d47a5940 100644
+index 9f2d0ef6..3cd79884 100644
 --- a/decoder/LAVVideo/LAVVideo.cpp
 +++ b/decoder/LAVVideo/LAVVideo.cpp
 @@ -104,7 +104,7 @@ HRESULT CLAVVideo::CreateTrayIcon()
@@ -934,6 +934,39 @@ index 9f2d0ef6..d47a5940 100644
  
      // unblock delivery again, if we continue receiving frames
      m_bFlushing = FALSE;
+@@ -1432,6 +1445,32 @@ HRESULT CLAVVideo::ReconnectOutput(int width, int height, AVRational ar, DXVA2_E
+              (vih2->dwInterlaceFlags != dwInterlacedFlags));
+     }
+ 
++#ifdef DUSK_W9X
++    // Windows 9x: reconnect only for a new picture size or aspect ratio.
++    // The renderers of the time ignore frame rate, interlace and colour
++    // flags, and a dynamic format change into the Color Space Converter /
++    // Video Renderer while playing crashed QUARTZ.DLL in WMP7 (a stale
++    // DirectDraw surface). Keep the current type's values for the rest.
++    if (bNeedReconnect && !bDXVA)
++    {
++        if (mt.formattype == FORMAT_VideoInfo)
++        {
++            VIDEOINFOHEADER *vih = (VIDEOINFOHEADER *)mt.Format();
++            bNeedReconnect = (vih->rcTarget.right != width || vih->rcTarget.bottom != height);
++            avgFrameDuration = vih->AvgTimePerFrame;
++        }
++        else if (mt.formattype == FORMAT_VideoInfo2)
++        {
++            VIDEOINFOHEADER2 *vih2 = (VIDEOINFOHEADER2 *)mt.Format();
++            bNeedReconnect = (vih2->rcTarget.right != width || vih2->rcTarget.bottom != height ||
++                              (DWORD)vih2->dwPictAspectRatioX * dwAspectY != (DWORD)vih2->dwPictAspectRatioY * dwAspectX);
++            avgFrameDuration = vih2->AvgTimePerFrame;
++            dwInterlacedFlags = vih2->dwInterlaceFlags;
++            dxvaExtFlags.value = vih2->dwControlFlags;
++        }
++    }
++#endif
++
+     if (!bNeedReconnect && bDXVA)
+     {
+         BITMAPINFOHEADER *pBMI = nullptr;
 diff --git a/decoder/LAVVideo/LAVVideo.h b/decoder/LAVVideo/LAVVideo.h
 index 28e2929a..0b095dac 100644
 --- a/decoder/LAVVideo/LAVVideo.h

@@ -16,6 +16,25 @@ static const GUID CLSID_LAVVideo = {0xEE30215D, 0x164F, 0x4A92, {0xA4, 0xEB, 0x9
 static const GUID CLSID_LAVAudio = {0xE8E73B6B, 0x4CB3, 0x44A4, {0xBE, 0x99, 0x4F, 0x7B, 0xCB, 0x96, 0xE4, 0x91}};
 static const GUID CLSID_CountRenderer = {0x1d0b5b2a, 0x7c1e, 0x4c2b, {0x9e, 0x11, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99}};
 
+static void vinfo(const char *what, const AM_MEDIA_TYPE *mt)
+{
+    if (mt->formattype == FORMAT_VideoInfo2)
+    {
+        const VIDEOINFOHEADER2 *v = (const VIDEOINFOHEADER2 *)mt->pbFormat;
+        printf("  %s VIH2: target %ldx%ld, bi %ldx%ld size %lu, AR %lu:%lu, fps-time %I64d, interlace 0x%lx, ctrl 0x%lx\n",
+               what, v->rcTarget.right, v->rcTarget.bottom, v->bmiHeader.biWidth, v->bmiHeader.biHeight,
+               v->bmiHeader.biSizeImage, v->dwPictAspectRatioX, v->dwPictAspectRatioY, v->AvgTimePerFrame,
+               v->dwInterlaceFlags, v->dwControlFlags);
+    }
+    else if (mt->formattype == FORMAT_VideoInfo)
+    {
+        const VIDEOINFOHEADER *v = (const VIDEOINFOHEADER *)mt->pbFormat;
+        printf("  %s VIH: target %ldx%ld, bi %ldx%ld size %lu, fps-time %I64d\n", what, v->rcTarget.right,
+               v->rcTarget.bottom, v->bmiHeader.biWidth, v->bmiHeader.biHeight, v->bmiHeader.biSizeImage,
+               v->AvgTimePerFrame);
+    }
+}
+
 static bool g_rgbOnly = false;
 static bool g_dsound = false;
 
@@ -40,6 +59,8 @@ class CCountRenderer : public CBaseRenderer
         AM_MEDIA_TYPE *mt = NULL;
         if (s->GetMediaType(&mt) == S_OK && mt) // the decoder changed its output format mid-stream
         {
+            if (m_changes == 0 && m_major == MEDIATYPE_Video)
+                vinfo("first change to", mt);
             m_changes++;
             DeleteMediaType(mt);
         }
@@ -100,6 +121,7 @@ static void describe(const char *what, IPin *p)
                                                                        : &((VIDEOINFOHEADER *)mt.pbFormat)->bmiHeader;
             DWORD c = bih->biCompression;
             printf("  %s format: %ldx%ld %.4s\n", what, bih->biWidth, bih->biHeight, c > 255 ? (char *)&c : "RGB");
+            vinfo("connected", &mt);
         }
         else if (mt.formattype == FORMAT_WaveFormatEx)
         {
