@@ -10,9 +10,9 @@ K-Lite Codec Pack, built from open source parts:
 | Dusk Video (`LAVVideo.ax`) | LAV Filters, software decoding only | builds, imports check clean |
 | Dusk Audio (`LAVAudio.ax`) | LAV Filters | builds, imports check clean |
 | Installer | ANSI NSIS | builds |
-| Dusk Tweak (codec settings tool) | new, own code | not started |
-| Dusk Player | MPC-HC or classic MPC | not started |
-| MediaInfo | MediaInfo (BSD) | not started |
+| Dusk Tweak (codec settings tool) | new, own code | first version |
+| Dusk Player | own Win32 code; MPC-HC's menus, command IDs and keys | first version |
+| Dusk Info | MediaInfoLib 26.12 (BSD) with a Win32 window | first version |
 
 None of it has run on real Windows 98/Me yet. Test on a Me machine or VM
 before release.

@@ -25,7 +25,7 @@ BEGIN
 
     GROUPBOX        "File types", -1, 7, 152, 286, 44
     LTEXT           "", IDC_ST_ASSOC, 14, 164, 274, 9
-    PUSHBUTTON      "Open in Media Player", IDC_ASSOC, 14, 177, 90, 13
+    PUSHBUTTON      "Open with Dusk Player", IDC_ASSOC, 14, 177, 90, 13
     PUSHBUTTON      "Undo", IDC_UNASSOC, 110, 177, 50, 13
 
     GROUPBOX        "Maintenance", -1, 7, 200, 286, 40

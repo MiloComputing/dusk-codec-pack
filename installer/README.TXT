@@ -43,9 +43,17 @@ Start > Programs > Dusk Codec Pack > Dusk Tweak shows the filters'
 status and versions, opens each filter's settings, and has:
 - "Leave to Windows' own filters": WAV, MP3 and MPEG-1 files are played
   by Windows' own filters by default. Untick to let Dusk play them too.
-- "Open in Media Player": makes .mkv, .webm, .mp4 and other types open in
-  Media Player when double-clicked ("Undo" restores the previous ones).
+- "Open with Dusk Player": makes .mkv, .webm, .mp4 and other types open in
+  Dusk Player when double-clicked ("Undo" restores the previous ones).
 - "Reset all Dusk settings" and "Find broken DirectShow filters".
+
+Dusk Player (Start menu) plays files through Dusk's filters. Its menus and
+keys follow Media Player Classic: Space play/pause, Left/Right seek 5 s,
+Up/Down volume, Alt+Enter full screen, Page Up/Down previous/next file in
+the folder, Ctrl+G go to a time, A next audio track, Shift+F10 Dusk Info.
+Right-click the picture for the Play menu; Play > Filters opens the
+settings of every filter in use. It draws the picture with GDI, not
+DirectDraw.
 
 Dusk Info (Start menu, or right-click any file > Dusk Info) shows what is
 inside a media file: container, streams, codecs, bit rates, languages.

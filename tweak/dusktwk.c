@@ -267,10 +267,21 @@ static BOOL save_formats(HWND dlg)
 
 /* ---- file associations ---- */
 
-/* Media Player 6.4, which every 9x system with DirectX has. */
-static BOOL player_path(char *out, DWORD size)
+/* Dusk Player next to Dusk Tweak if it is there, else Media Player 6.4,
+   which every 9x system with DirectX has. *dusk tells which one. */
+static BOOL player_path(char *out, DWORD size, BOOL *dusk)
 {
     char *s;
+    GetModuleFileNameA(NULL, out, size);
+    if ((s = strrchr(out, '\\')) != NULL) {
+        s[1] = 0;
+        strncat(out, "DPLAYER.EXE", size - strlen(out) - 1);
+        if (file_exists(out)) {
+            *dusk = TRUE;
+            return TRUE;
+        }
+    }
+    *dusk = FALSE;
     if (reg_get_str(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\mplayer2.exe",
                     NULL, out, size) && file_exists(out))
         return TRUE;
@@ -299,7 +310,7 @@ static int count_associated(void)
 static void refresh_assoc(HWND dlg)
 {
     char line[96];
-    _snprintf(line, sizeof line, "%d of %u file types open in Media Player through Dusk.", count_associated(),
+    _snprintf(line, sizeof line, "%d of %u file types are associated with Dusk.", count_associated(),
               (unsigned)NEXTS);
     line[sizeof line - 1] = 0;
     SetDlgItemTextA(dlg, IDC_ST_ASSOC, line);
@@ -309,11 +320,16 @@ static void associate(HWND dlg)
 {
     char player[MAX_PATH], cmd[MAX_PATH + 32], icon[MAX_PATH + 8];
     unsigned i;
-    if (!player_path(player, sizeof player)) {
-        MessageBoxA(dlg, "Media Player (mplayer2.exe) was not found.", APPNAME, MB_OK | MB_ICONSTOP);
+    BOOL dusk = FALSE;
+    if (!player_path(player, sizeof player, &dusk)) {
+        MessageBoxA(dlg, "Neither Dusk Player nor Media Player (mplayer2.exe) was found.", APPNAME,
+                    MB_OK | MB_ICONSTOP);
         return;
     }
-    _snprintf(cmd, sizeof cmd, "\"%s\" /Play \"%%1\"", player);
+    if (dusk)
+        _snprintf(cmd, sizeof cmd, "\"%s\" \"%%1\"", player);
+    else
+        _snprintf(cmd, sizeof cmd, "\"%s\" /Play \"%%1\"", player);
     cmd[sizeof cmd - 1] = 0;
     _snprintf(icon, sizeof icon, "%s,0", player);
     icon[sizeof icon - 1] = 0;

@@ -100,6 +100,7 @@ Section "Filters" SecFilters
   SetOutPath "$INSTDIR"
   File "${SRCDIR}\DUSKTWK.EXE"
   File "${SRCDIR}\DUSKINFO.EXE"
+  File "${SRCDIR}\DPLAYER.EXE"
   ; "Dusk Info" on every file's right-click menu
   WriteRegStr HKCR "*\shell\DuskInfo" "" "Dusk &Info"
   WriteRegStr HKCR "*\shell\DuskInfo\command" "" '"$INSTDIR\DUSKINFO.EXE" "%1"' 
@@ -107,6 +108,7 @@ Section "Filters" SecFilters
   File "${SRCDIR}\LICENSE.TXT"
 
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Player.lnk" "$INSTDIR\DPLAYER.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Tweak.lnk" "$INSTDIR\DUSKTWK.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Info.lnk" "$INSTDIR\DUSKINFO.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Splitter Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVSplitter.ax",OpenConfiguration'
@@ -142,6 +144,7 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\${APPNAME}"
   Delete "$INSTDIR\DUSKTWK.EXE"
   Delete "$INSTDIR\DUSKINFO.EXE"
+  Delete "$INSTDIR\DPLAYER.EXE"
   DeleteRegKey HKCR "*\shell\DuskInfo"
   Delete "$INSTDIR\README.TXT"
   Delete "$INSTDIR\LICENSE.TXT"

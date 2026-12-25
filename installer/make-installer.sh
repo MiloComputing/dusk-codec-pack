@@ -18,6 +18,7 @@ python3 "$DUSK/compat/me_imports.py" "$S" | tee "$W/imports.txt"
 [ -s "$W/imports.txt" ] && { echo "imports Windows Me lacks: see above"; exit 1; }
 cp "$DUSK/build/DUSKTWK.EXE" "$S/DUSKTWK.EXE"
 cp "$DUSK/build/DUSKINFO.EXE" "$S/DUSKINFO.EXE"
+cp "$DUSK/build/DPLAYER.EXE" "$S/DPLAYER.EXE"
 sed 's/$/\r/' "$HERE/README.TXT" > "$S/README.TXT"
 { cat "$HERE/license-header.txt"; echo; cat "$DUSK/lavfilters/ffmpeg/COPYING.GPLv3"; } | sed 's/$/\r/' > "$S/LICENSE.TXT"
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)

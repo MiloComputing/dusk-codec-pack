@@ -1,0 +1,150 @@
+// Dusk Player resources. The menu and accelerators follow MPC-HC's
+// (src/mpc-hc/mpc-hc.rc and AppSettings.cpp, GPL v3), trimmed to what
+// Dusk Player does so far.
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "dplayer.ico"
+
+IDR_MAINFRAME MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&Quick Open File...\tCtrl+Q",   ID_FILE_OPENQUICK
+        MENUITEM "&Open File...\tCtrl+O",         ID_FILE_OPENMEDIA
+        POPUP "Recent &Files"
+        BEGIN
+            MENUITEM "(none)",                    ID_RECENT_FILES, GRAYED
+        END
+        MENUITEM "&Close\tCtrl+C",                ID_FILE_CLOSE_AND_RESTORE
+        MENUITEM SEPARATOR
+        MENUITEM "P&roperties\tShift+F10",        ID_FILE_PROPERTIES
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit\tAlt+X",                  ID_FILE_EXIT
+    END
+    POPUP "&View"
+    BEGIN
+        MENUITEM "See&k Bar",                     ID_VIEW_SEEKER
+        MENUITEM "&Controls",                     ID_VIEW_CONTROLS
+        MENUITEM "St&atus",                       ID_VIEW_STATUS
+        MENUITEM SEPARATOR
+        MENUITEM "F&ull Screen\tAlt+Enter",       ID_VIEW_FULLSCREEN
+        POPUP "&Zoom"
+        BEGIN
+            MENUITEM "&50%\tAlt+1",               ID_VIEW_ZOOM_50
+            MENUITEM "&100%\tAlt+2",              ID_VIEW_ZOOM_100
+            MENUITEM "&200%\tAlt+3",              ID_VIEW_ZOOM_200
+            MENUITEM "Auto &Fit\tAlt+4",          ID_VIEW_ZOOM_AUTOFIT
+        END
+        POPUP "Video &Frame"
+        BEGIN
+            MENUITEM "Touch Window From &Inside", ID_VIEW_VF_FROMINSIDE
+            MENUITEM "&Stretch To Window",        ID_VIEW_VF_STRETCH
+            MENUITEM SEPARATOR
+            MENUITEM "&Default (DAR)",            ID_ASPECTRATIO_DAR
+            MENUITEM "&4:3",                      ID_ASPECTRATIO_4_3
+            MENUITEM "&16:9",                     ID_ASPECTRATIO_16_9
+        END
+        MENUITEM SEPARATOR
+        POPUP "On &Top"
+        BEGIN
+            MENUITEM "&Default",                  ID_ONTOP_DEFAULT
+            MENUITEM "&Always",                   ID_ONTOP_ALWAYS
+            MENUITEM "While &Playing",            ID_ONTOP_WHILEPLAYING
+        END
+        MENUITEM "&Options... (Dusk Tweak)\tO",   ID_VIEW_OPTIONS
+    END
+    POPUP "&Play"
+    BEGIN
+        MENUITEM "&Play/Pause\tSpace",            ID_PLAY_PLAYPAUSE
+        MENUITEM "&Stop\t.",                      ID_PLAY_STOP
+        MENUITEM "Fra&me Step\tCtrl+Right",       ID_PLAY_FRAMESTEP
+        MENUITEM "&Repeat File",                  ID_PLAY_REPEAT_ONEFILE
+        MENUITEM SEPARATOR
+        POPUP "&Filters"
+        BEGIN
+            MENUITEM "(none)",                    ID_FILTERS, GRAYED
+        END
+        POPUP "&Audio Track"
+        BEGIN
+            MENUITEM "(none)",                    ID_AUDIOS, GRAYED
+        END
+        MENUITEM SEPARATOR
+        POPUP "&Volume"
+        BEGIN
+            MENUITEM "&Up\tUp",                   ID_VOLUME_UP
+            MENUITEM "&Down\tDown",               ID_VOLUME_DOWN
+            MENUITEM "&Mute\tCtrl+M",             ID_VOLUME_MUTE
+        END
+    END
+    POPUP "&Navigate"
+    BEGIN
+        MENUITEM "&Previous\tPage Up",            ID_NAVIGATE_SKIPBACK
+        MENUITEM "&Next\tPage Down",              ID_NAVIGATE_SKIPFORWARD
+        MENUITEM "&Go To...\tCtrl+G",             ID_NAVIGATE_GOTO
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&About...",                     ID_HELP_ABOUT
+    END
+END
+
+// MPC-HC's default keys for these commands
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "Q",            ID_FILE_OPENQUICK,          VIRTKEY, CONTROL
+    "O",            ID_FILE_OPENMEDIA,          VIRTKEY, CONTROL
+    "C",            ID_FILE_CLOSE_AND_RESTORE,  VIRTKEY, CONTROL
+    VK_F10,         ID_FILE_PROPERTIES,         VIRTKEY, SHIFT
+    "X",            ID_FILE_EXIT,               VIRTKEY, ALT
+    VK_RETURN,      ID_VIEW_FULLSCREEN,         VIRTKEY, ALT
+    "1",            ID_VIEW_ZOOM_50,            VIRTKEY, ALT
+    "2",            ID_VIEW_ZOOM_100,           VIRTKEY, ALT
+    "3",            ID_VIEW_ZOOM_200,           VIRTKEY, ALT
+    "4",            ID_VIEW_ZOOM_AUTOFIT,       VIRTKEY, ALT
+    "O",            ID_VIEW_OPTIONS,            VIRTKEY
+    VK_SPACE,       ID_PLAY_PLAYPAUSE,          VIRTKEY
+    VK_OEM_PERIOD,  ID_PLAY_STOP,               VIRTKEY
+    VK_RIGHT,       ID_PLAY_FRAMESTEP,          VIRTKEY, CONTROL
+    VK_RIGHT,       ID_PLAY_SEEKFORWARDMED,     VIRTKEY
+    VK_LEFT,        ID_PLAY_SEEKBACKWARDMED,    VIRTKEY
+    VK_UP,          ID_VOLUME_UP,               VIRTKEY
+    VK_DOWN,        ID_VOLUME_DOWN,             VIRTKEY
+    "M",            ID_VOLUME_MUTE,             VIRTKEY, CONTROL
+    VK_PRIOR,       ID_NAVIGATE_SKIPBACK,       VIRTKEY
+    VK_NEXT,        ID_NAVIGATE_SKIPFORWARD,    VIRTKEY
+    "G",            ID_NAVIGATE_GOTO,           VIRTKEY, CONTROL
+    "A",            ID_STREAM_AUDIO_NEXT,       VIRTKEY
+END
+
+IDD_GOTO DIALOGEX 0, 0, 186, 60
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Go To..."
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "Time (hh:mm:ss or mm:ss or seconds):", -1, 7, 8, 172, 9
+    EDITTEXT        IDC_GOTO_TIME, 7, 20, 172, 13, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "Go", IDOK, 75, 40, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 129, 40, 50, 14
+END
+
+1 VERSIONINFO
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName", "Milo Software"
+            VALUE "FileDescription", "Dusk Player"
+            VALUE "FileVersion", "0.2.0"
+            VALUE "LegalCopyright", "GNU General Public License v3"
+            VALUE "ProductName", "Dusk Codec Pack"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

@@ -109,6 +109,7 @@ EOT
     -DCMAKE_PREFIX_PATH=$PREFIX
   cmake --build build/mediainfolib -j$(nproc) && cmake --install build/mediainfolib
   make -C info
+  make -C player
   python3 compat/me_imports.py lavfilters/ffmpeg/libavutil lavfilters/ffmpeg/libavcodec \
     lavfilters/ffmpeg/libavformat build/filters
   echo "built: $(ls build/filters/*.ax)"
