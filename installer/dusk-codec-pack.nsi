@@ -98,10 +98,12 @@ Section "Filters" SecFilters
   RegDLL "$INSTDIR\Filters\LAVVideo.ax"
 
   SetOutPath "$INSTDIR"
+  File "${SRCDIR}\DUSKTWK.EXE"
   File "${SRCDIR}\README.TXT"
   File "${SRCDIR}\LICENSE.TXT"
 
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Tweak.lnk" "$INSTDIR\DUSKTWK.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Splitter Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVSplitter.ax",OpenConfiguration'
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Video Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVVideo.ax",OpenConfiguration'
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Audio Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVAudio.ax",OpenConfiguration'
@@ -119,6 +121,9 @@ Section "Filters" SecFilters
 SectionEnd
 
 Section "Uninstall"
+  ; undo Dusk Tweak's file associations (restores what they pointed to before)
+  IfFileExists "$INSTDIR\DUSKTWK.EXE" 0 +2
+    ExecWait '"$INSTDIR\DUSKTWK.EXE" /unassociate'
   UnRegDLL "$INSTDIR\Filters\LAVSplitter.ax"
   UnRegDLL "$INSTDIR\Filters\LAVAudio.ax"
   UnRegDLL "$INSTDIR\Filters\LAVVideo.ax"
@@ -130,6 +135,7 @@ Section "Uninstall"
   ; unicows.dll stays: other programs (Darkside, for one) use it too.
   Delete "$SMPROGRAMS\${APPNAME}\*.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"
+  Delete "$INSTDIR\DUSKTWK.EXE"
   Delete "$INSTDIR\README.TXT"
   Delete "$INSTDIR\LICENSE.TXT"
   Delete "$INSTDIR\uninstall.exe"

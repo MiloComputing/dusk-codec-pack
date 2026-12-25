@@ -39,7 +39,13 @@ are far lighter.
 Settings
 --------
 
-Start > Programs > Dusk Codec Pack has a settings window for each filter.
+Start > Programs > Dusk Codec Pack > Dusk Tweak shows the filters'
+status and versions, opens each filter's settings, and has:
+- "Leave to Windows' own filters": WAV, MP3 and MPEG-1 files are played
+  by Windows' own filters by default. Untick to let Dusk play them too.
+- "Open in Media Player": makes .mkv, .webm, .mp4 and other types open in
+  Media Player when double-clicked ("Undo" restores the previous ones).
+- "Reset all Dusk settings" and "Find broken DirectShow filters".
 
 Uninstalling
 ------------

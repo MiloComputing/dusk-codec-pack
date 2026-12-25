@@ -81,6 +81,7 @@ EOT
   # FFmpeg, then the filters
   ./build_ffmpeg_w9x.sh
   make -f filters.mk -j$(nproc) all
+  make -C tweak
   python3 compat/me_imports.py lavfilters/ffmpeg/libavutil lavfilters/ffmpeg/libavcodec \
     lavfilters/ffmpeg/libavformat build/filters
   echo "built: $(ls build/filters/*.ax)"

@@ -16,6 +16,7 @@ i686-w64-mingw32-strip --strip-debug "$S"/filters/*.ax "$S"/system/*.dll
 python3 "$DUSK/tools/rebase.py" "$S" > /dev/null
 python3 "$DUSK/compat/me_imports.py" "$S" | tee "$W/imports.txt"
 [ -s "$W/imports.txt" ] && { echo "imports Windows Me lacks: see above"; exit 1; }
+cp "$DUSK/build/DUSKTWK.EXE" "$S/DUSKTWK.EXE"
 sed 's/$/\r/' "$HERE/README.TXT" > "$S/README.TXT"
 { cat "$HERE/license-header.txt"; echo; cat "$DUSK/lavfilters/ffmpeg/COPYING.GPLv3"; } | sed 's/$/\r/' > "$S/LICENSE.TXT"
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)

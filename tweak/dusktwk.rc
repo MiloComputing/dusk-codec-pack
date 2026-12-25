@@ -1,0 +1,59 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "dusktwk.ico"
+
+IDD_MAIN DIALOGEX 0, 0, 300, 268
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "Dusk Tweak"
+FONT 8, "MS Sans Serif"
+BEGIN
+    GROUPBOX        "Dusk filters", -1, 7, 4, 286, 78
+    LTEXT           "", IDC_ST_SPLITTER, 14, 17, 210, 9
+    PUSHBUTTON      "Settings...", IDC_SET_SPLITTER, 232, 14, 54, 13
+    LTEXT           "", IDC_ST_VIDEO, 14, 33, 210, 9
+    PUSHBUTTON      "Settings...", IDC_SET_VIDEO, 232, 30, 54, 13
+    LTEXT           "", IDC_ST_AUDIO, 14, 49, 210, 9
+    PUSHBUTTON      "Settings...", IDC_SET_AUDIO, 232, 46, 54, 13
+    PUSHBUTTON      "Re-register filters", IDC_REREGISTER, 14, 63, 80, 13
+
+    GROUPBOX        "Leave to Windows' own filters", -1, 7, 86, 286, 62
+    AUTOCHECKBOX    "WAV files (Wave Parser)", IDC_LEAVE_WAV, 14, 98, 200, 10
+    AUTOCHECKBOX    "MP3 files (MPEG Layer-3 Decoder)", IDC_LEAVE_MP3, 14, 111, 200, 10
+    AUTOCHECKBOX    "MPEG-1 movies (MPEG-1 Stream Splitter and decoders)", IDC_LEAVE_MPEG1, 14, 124, 220, 10
+    LTEXT           "The same formats inside MKV, MP4 and other files are always decoded by Dusk.", -1, 14, 136, 274, 9
+
+    GROUPBOX        "File types", -1, 7, 152, 286, 44
+    LTEXT           "", IDC_ST_ASSOC, 14, 164, 274, 9
+    PUSHBUTTON      "Open in Media Player", IDC_ASSOC, 14, 177, 90, 13
+    PUSHBUTTON      "Undo", IDC_UNASSOC, 110, 177, 50, 13
+
+    GROUPBOX        "Maintenance", -1, 7, 200, 286, 40
+    PUSHBUTTON      "Reset all Dusk settings", IDC_RESET, 14, 215, 100, 13
+    PUSHBUTTON      "Find broken DirectShow filters", IDC_BROKEN, 120, 215, 120, 13
+
+    DEFPUSHBUTTON   "OK", IDOK, 134, 248, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 188, 248, 50, 14
+    PUSHBUTTON      "Apply", IDC_APPLY, 243, 248, 50, 14
+END
+
+1 VERSIONINFO
+FILEVERSION 0,1,9,0
+PRODUCTVERSION 0,1,9,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName", "Milo Software"
+            VALUE "FileDescription", "Dusk Tweak"
+            VALUE "FileVersion", "0.1.9"
+            VALUE "LegalCopyright", "GNU General Public License v3"
+            VALUE "ProductName", "Dusk Codec Pack"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END
