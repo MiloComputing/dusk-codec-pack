@@ -1,0 +1,55 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "duskinfo.ico"
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&Open...\tCtrl+O", IDM_OPEN
+        MENUITEM "&Save as text...\tCtrl+S", IDM_SAVE
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit", IDM_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Copy all\tCtrl+C", IDM_COPY
+    END
+    POPUP "&View"
+    BEGIN
+        MENUITEM "&Full details", IDM_FULL
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&About Dusk Info", IDM_ABOUT
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "^O", IDM_OPEN
+    "^S", IDM_SAVE
+    "^C", IDM_COPY
+END
+
+1 VERSIONINFO
+FILEVERSION 0,1,9,0
+PRODUCTVERSION 0,1,9,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName", "Milo Software"
+            VALUE "FileDescription", "Dusk Info"
+            VALUE "FileVersion", "0.1.9"
+            VALUE "LegalCopyright", "GNU General Public License v3; MediaInfoLib BSD-2-Clause"
+            VALUE "ProductName", "Dusk Codec Pack"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

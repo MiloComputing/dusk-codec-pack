@@ -47,6 +47,10 @@ status and versions, opens each filter's settings, and has:
   Media Player when double-clicked ("Undo" restores the previous ones).
 - "Reset all Dusk settings" and "Find broken DirectShow filters".
 
+Dusk Info (Start menu, or right-click any file > Dusk Info) shows what is
+inside a media file: container, streams, codecs, bit rates, languages.
+View > Full details shows everything; File > Save as text saves it.
+
 Uninstalling
 ------------
 

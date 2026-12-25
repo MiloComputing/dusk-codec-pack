@@ -13,6 +13,8 @@ FFMPEG_COMMIT=3120b15a05d3753d8bd7dc161eaaf646fe282b77   # LAV's FFmpeg (9.1-git
 LIBBLURAY_COMMIT=f1312826d3de9e8804212734243f8692d6bc0b72
 DAV1D_TAG=1.5.5
 ZLIB_TAG=v1.3.1
+ZENLIB_TAG=v0.4.42
+MEDIAINFOLIB_TAG=v26.12
 
 fetch() {
   mkdir -p thirdparty/src
@@ -29,6 +31,8 @@ fetch() {
     echo "#define LAV_VERSION_BUILD ${n:-0}" > lavfilters/common/includes/version_rev.h
   fi
   [ -d thirdparty/src/zlib ] || git clone -q --depth 1 --branch $ZLIB_TAG https://github.com/madler/zlib thirdparty/src/zlib
+  [ -d thirdparty/src/ZenLib ] || git clone -q --depth 1 --branch $ZENLIB_TAG https://github.com/MediaArea/ZenLib thirdparty/src/ZenLib
+  [ -d thirdparty/src/MediaInfoLib ] || git clone -q --depth 1 --branch $MEDIAINFOLIB_TAG https://github.com/MediaArea/MediaInfoLib thirdparty/src/MediaInfoLib
   if [ ! -d thirdparty/src/dav1d ]; then
     git clone -q --depth 1 --branch $DAV1D_TAG https://github.com/videolan/dav1d thirdparty/src/dav1d
     git -C thirdparty/src/dav1d apply ../../../patches/dav1d-w9x.patch
@@ -82,6 +86,29 @@ EOT
   ./build_ffmpeg_w9x.sh
   make -f filters.mk -j$(nproc) all
   make -C tweak
+  # ZenLib + MediaInfoLib for Dusk Info
+  cat > thirdparty/mingw-i686.cmake <<EOT
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR i686)
+set(CMAKE_C_COMPILER $DUSK/toolchain/dusk-gcc)
+set(CMAKE_CXX_COMPILER $DUSK/toolchain/dusk-g++)
+set(CMAKE_RC_COMPILER i686-w64-mingw32-windres)
+set(CMAKE_FIND_ROOT_PATH /usr/i686-w64-mingw32 $PREFIX)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_C_FLAGS_INIT "-DDUSK_W9X -march=pentium3 -mtune=pentium3 -mfpmath=sse -mstackrealign")
+set(CMAKE_CXX_FLAGS_INIT "-DDUSK_W9X -march=pentium3 -mtune=pentium3 -mfpmath=sse -mstackrealign")
+EOT
+  cmake -S thirdparty/src/ZenLib/Project/CMake -B build/zenlib -DCMAKE_TOOLCHAIN_FILE=$DUSK/thirdparty/mingw-i686.cmake \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=$PREFIX -DENABLE_UNICODE=ON
+  cmake --build build/zenlib -j$(nproc) && cmake --install build/zenlib
+  cmake -S thirdparty/src/MediaInfoLib/Project/CMake -B build/mediainfolib \
+    -DCMAKE_TOOLCHAIN_FILE=$DUSK/thirdparty/mingw-i686.cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_INSTALL_PREFIX=$PREFIX -DBUILD_ZLIB=OFF -DBUILD_ZENLIB=OFF -DENABLE_BROTLI=OFF -DBUILD_BROTLI=OFF \
+    -DCMAKE_PREFIX_PATH=$PREFIX
+  cmake --build build/mediainfolib -j$(nproc) && cmake --install build/mediainfolib
+  make -C info
   python3 compat/me_imports.py lavfilters/ffmpeg/libavutil lavfilters/ffmpeg/libavcodec \
     lavfilters/ffmpeg/libavformat build/filters
   echo "built: $(ls build/filters/*.ax)"

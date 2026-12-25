@@ -1,0 +1,9 @@
+#define IDI_APP 101
+#define IDR_MENU 102
+#define IDR_ACCEL 103
+#define IDM_OPEN 40001
+#define IDM_SAVE 40002
+#define IDM_COPY 40003
+#define IDM_EXIT 40004
+#define IDM_FULL 40005
+#define IDM_ABOUT 40006

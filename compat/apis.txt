@@ -348,3 +348,8 @@ user32     InsertMenuItemW             u
 shell32    SHGetFolderPathW            F
 kernel32   MultiByteToWideChar         F
 kernel32   WideCharToMultiByte         F
+# Dusk Info (ZenLib)
+kernel32   CompareStringOrdinal        f
+kernel32   FindFirstFileExW            F
+kernel32   GetFinalPathNameByHandleW   s
+shell32    SHGetNameFromIDList         s:0x80004001

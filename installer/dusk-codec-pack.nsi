@@ -99,11 +99,16 @@ Section "Filters" SecFilters
 
   SetOutPath "$INSTDIR"
   File "${SRCDIR}\DUSKTWK.EXE"
+  File "${SRCDIR}\DUSKINFO.EXE"
+  ; "Dusk Info" on every file's right-click menu
+  WriteRegStr HKCR "*\shell\DuskInfo" "" "Dusk &Info"
+  WriteRegStr HKCR "*\shell\DuskInfo\command" "" '"$INSTDIR\DUSKINFO.EXE" "%1"' 
   File "${SRCDIR}\README.TXT"
   File "${SRCDIR}\LICENSE.TXT"
 
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Tweak.lnk" "$INSTDIR\DUSKTWK.EXE"
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Info.lnk" "$INSTDIR\DUSKINFO.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Splitter Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVSplitter.ax",OpenConfiguration'
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Video Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVVideo.ax",OpenConfiguration'
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Audio Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVAudio.ax",OpenConfiguration'
@@ -136,6 +141,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APPNAME}\*.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"
   Delete "$INSTDIR\DUSKTWK.EXE"
+  Delete "$INSTDIR\DUSKINFO.EXE"
+  DeleteRegKey HKCR "*\shell\DuskInfo"
   Delete "$INSTDIR\README.TXT"
   Delete "$INSTDIR\LICENSE.TXT"
   Delete "$INSTDIR\uninstall.exe"

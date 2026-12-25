@@ -11,6 +11,8 @@ Dusk Codec Pack is free software. It is built from:
       GNU General Public License, version 3 or later
   dav1d (AV1 decoder), Copyright (C) 2018-2026 VideoLAN and dav1d authors, BSD 2-clause
   libbluray, Copyright (C) 2009-2026 the libbluray authors, LGPL 2.1 or later
+  MediaInfoLib and ZenLib (Dusk Info), Copyright (C) 2002-2026
+      MediaArea.net SARL, BSD 2-clause and zlib licences
   zlib, Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler, zlib license
   w9xcompat (Windows 9x API fallbacks) from Darkside, including code
       adapted from KernelEx (C) Xeno86 and contributors, GPL v2 or later
