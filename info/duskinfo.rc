@@ -18,6 +18,10 @@ BEGIN
     END
     POPUP "&View"
     BEGIN
+        MENUITEM "&Easy", IDM_VIEW_EASY
+        MENUITEM "&Text", IDM_VIEW_TEXT
+        MENUITEM "T&ree", IDM_VIEW_TREE
+        MENUITEM SEPARATOR
         MENUITEM "&Full details", IDM_FULL
     END
     POPUP "&Help"

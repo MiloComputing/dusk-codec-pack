@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <richedit.h>
+#include <commctrl.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <string>
@@ -21,6 +22,8 @@ static HINSTANCE g_inst;
 static HWND g_main, g_edit;
 static char g_file[MAX_PATH];
 static bool g_full = false;
+static int g_view = 0; // 0 Easy, 1 Text, 2 Tree (like MediaInfo's views)
+static HWND g_tree;
 static std::string g_text; // ANSI, CRLF
 
 static const char APPNAME[] = "Dusk Info";
@@ -65,8 +68,131 @@ static void set_title()
     SetWindowTextA(g_main, t);
 }
 
+static std::string get(MediaInfo &mi, stream_t kind, size_t n, const wchar_t *field)
+{
+    return to_ansi(mi.Get(kind, n, field));
+}
+
+// MediaInfo's "Easy" view: the few facts most people look for.
+static std::string easy_text(MediaInfo &mi)
+{
+    std::string t;
+    const char *base = strrchr(g_file, '\\');
+    t += std::string(base ? base + 1 : g_file) + "\r\n\r\n";
+    std::string fmt = get(mi, Stream_General, 0, L"Format"), dur = get(mi, Stream_General, 0, L"Duration/String3"),
+                size = get(mi, Stream_General, 0, L"FileSize/String"),
+                rate = get(mi, Stream_General, 0, L"OverallBitRate/String");
+    t += "Container: " + fmt + "\r\n";
+    if (!dur.empty())
+        t += "Duration:  " + dur + "\r\n";
+    if (!size.empty())
+        t += "Size:      " + size + (rate.empty() ? "" : ", " + rate) + "\r\n";
+    struct Kind { stream_t k; const char *label; const wchar_t *f[5]; };
+    static const Kind kinds[] = {
+        {Stream_Video, "Video", {L"Format", L"Width", L"Height", L"FrameRate/String", L"BitRate/String"}},
+        {Stream_Audio, "Audio", {L"Format", L"Channel(s)/String", L"SamplingRate/String", L"BitRate/String", L"Language/String"}},
+        {Stream_Text, "Subtitles", {L"Format", L"Language/String", L"Title", NULL, NULL}},
+    };
+    for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++)
+    {
+        size_t count = mi.Count_Get(kinds[k].k);
+        for (size_t i = 0; i < count; i++)
+        {
+            char head[32];
+            _snprintf(head, sizeof head, count > 1 ? "\r\n%s %u: " : "\r\n%s: ", kinds[k].label, (unsigned)(i + 1));
+            head[sizeof head - 1] = 0;
+            std::string line = head;
+            if (kinds[k].k == Stream_Video)
+            {
+                std::string w = get(mi, Stream_Video, i, L"Width"), h = get(mi, Stream_Video, i, L"Height");
+                line += get(mi, Stream_Video, i, L"Format");
+                if (!w.empty())
+                    line += ", " + w + "x" + h;
+                std::string fr = get(mi, Stream_Video, i, L"FrameRate/String"),
+                            br = get(mi, Stream_Video, i, L"BitRate/String"),
+                            bd = get(mi, Stream_Video, i, L"BitDepth/String");
+                if (!fr.empty()) line += ", " + fr;
+                if (!bd.empty()) line += ", " + bd;
+                if (!br.empty()) line += ", " + br;
+            }
+            else
+            {
+                bool first = true;
+                for (int f = 0; f < 5 && kinds[k].f[f]; f++)
+                {
+                    std::string v = get(mi, kinds[k].k, i, kinds[k].f[f]);
+                    if (v.empty())
+                        continue;
+                    line += (first ? "" : ", ") + v;
+                    first = false;
+                }
+            }
+            t += line + "\r\n";
+        }
+    }
+    return t;
+}
+
+// MediaInfo's "Tree" view: one node per stream, its fields beneath.
+static void fill_tree(MediaInfo &mi)
+{
+    TreeView_DeleteAllItems(g_tree);
+    static const stream_t kinds[] = {Stream_General, Stream_Video, Stream_Audio, Stream_Text,
+                                     Stream_Other,   Stream_Image, Stream_Menu};
+    for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++)
+    {
+        size_t count = mi.Count_Get(kinds[k]);
+        for (size_t i = 0; i < count; i++)
+        {
+            std::string name = to_ansi(mi.Get(kinds[k], i, L"StreamKind/String"));
+            if (count > 1)
+            {
+                char n[16];
+                _snprintf(n, sizeof n, " #%u", (unsigned)(i + 1));
+                name += n;
+            }
+            TVINSERTSTRUCTA ins;
+            ZeroMemory(&ins, sizeof ins);
+            ins.hParent = TVI_ROOT;
+            ins.hInsertAfter = TVI_LAST;
+            ins.item.mask = TVIF_TEXT;
+            ins.item.pszText = (char *)name.c_str();
+            HTREEITEM node = (HTREEITEM)SendMessageA(g_tree, TVM_INSERTITEMA, 0, (LPARAM)&ins);
+            size_t params = mi.Count_Get(kinds[k], i);
+            for (size_t p = 0; p < params; p++)
+            {
+                std::wstring opts = mi.Get(kinds[k], i, p, Info_Options);
+                if (!g_full && (opts.empty() || opts[0] != L'Y'))
+                    continue; // not shown in MediaInfo's normal view
+                std::string value = to_ansi(mi.Get(kinds[k], i, p, Info_Text));
+                if (value.empty())
+                    continue;
+                std::string label = to_ansi(mi.Get(kinds[k], i, p, Info_Name_Text));
+                if (label.empty())
+                    label = to_ansi(mi.Get(kinds[k], i, p, Info_Name));
+                std::string line = label + ": " + value;
+                ins.hParent = node;
+                ins.item.pszText = (char *)line.c_str();
+                SendMessageA(g_tree, TVM_INSERTITEMA, 0, (LPARAM)&ins);
+            }
+            TreeView_Expand(g_tree, node, TVE_EXPAND);
+        }
+    }
+}
+
+static void show_view()
+{
+    ShowWindow(g_edit, g_view == 2 ? SW_HIDE : SW_SHOW);
+    ShowWindow(g_tree, g_view == 2 ? SW_SHOW : SW_HIDE);
+    HMENU m = GetMenu(g_main);
+    CheckMenuItem(m, IDM_VIEW_EASY, g_view == 0 ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(m, IDM_VIEW_TEXT, g_view == 1 ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(m, IDM_VIEW_TREE, g_view == 2 ? MF_CHECKED : MF_UNCHECKED);
+}
+
 static void analyse()
 {
+    TreeView_DeleteAllItems(g_tree);
     if (!g_file[0]) {
         g_text = "Open a file (File > Open, or drop it on this window) to see what is inside it.\r\n";
     } else {
@@ -75,12 +201,19 @@ static void analyse()
         mi.Option(__T("Complete"), g_full ? __T("1") : __T(""));
         if (mi.Open(to_wide(g_file)) == 0)
             g_text = std::string("Could not open or read this file:\r\n") + g_file + "\r\n";
+        else if (g_view == 0)
+            g_text = easy_text(mi);
         else
-            g_text = to_ansi(mi.Inform());
+        {
+            g_text = to_ansi(mi.Inform()); // also what Copy and Save use in Tree view
+            if (g_view == 2)
+                fill_tree(mi);
+        }
         mi.Close();
         SetCursor(old);
     }
     SetWindowTextA(g_edit, g_text.c_str());
+    show_view();
     set_title();
 }
 
@@ -152,6 +285,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                          ES_AUTOVSCROLL | ES_AUTOHSCROLL,
                                      0, 0, 0, 0, hwnd, (HMENU)1, g_inst, NULL);
         SendMessageA(g_edit, EM_EXLIMITTEXT, 0, 16 * 1024 * 1024);
+        g_tree = CreateWindowExA(WS_EX_CLIENTEDGE, WC_TREEVIEWA, "",
+                                 WS_CHILD | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS, 0, 0,
+                                 0, 0, hwnd, (HMENU)2, g_inst, NULL);
         HFONT font = CreateFontA(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS,
                                  CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH | FF_MODERN, "Courier New");
         SendMessageA(g_edit, WM_SETFONT, (WPARAM)font, TRUE);
@@ -160,6 +296,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_SIZE:
         MoveWindow(g_edit, 0, 0, LOWORD(lp), HIWORD(lp), TRUE);
+        MoveWindow(g_tree, 0, 0, LOWORD(lp), HIWORD(lp), TRUE);
         return 0;
     case WM_DROPFILES: {
         HDROP d = (HDROP)wp;
@@ -181,6 +318,12 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case IDM_EXIT:
             DestroyWindow(hwnd);
+            return 0;
+        case IDM_VIEW_EASY:
+        case IDM_VIEW_TEXT:
+        case IDM_VIEW_TREE:
+            g_view = LOWORD(wp) - IDM_VIEW_EASY;
+            analyse();
             return 0;
         case IDM_FULL:
             g_full = !g_full;
@@ -206,6 +349,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
 {
     g_inst = hi;
     LoadLibraryA("riched32.dll");
+    InitCommonControls();
 
     // command line: one file name, quoted or not
     if (cmd && *cmd) {
