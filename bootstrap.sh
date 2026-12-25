@@ -103,8 +103,10 @@ EOT
   cmake -S thirdparty/src/ZenLib/Project/CMake -B build/zenlib -DCMAKE_TOOLCHAIN_FILE=$DUSK/thirdparty/mingw-i686.cmake \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=$PREFIX -DENABLE_UNICODE=ON
   cmake --build build/zenlib -j$(nproc) && cmake --install build/zenlib
+  # -Os and section GC: a smaller DUSKINFO.EXE loads much faster on 9x
   cmake -S thirdparty/src/MediaInfoLib/Project/CMake -B build/mediainfolib \
-    -DCMAKE_TOOLCHAIN_FILE=$DUSK/thirdparty/mingw-i686.cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_TOOLCHAIN_FILE=$DUSK/thirdparty/mingw-i686.cmake -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections" \
     -DCMAKE_INSTALL_PREFIX=$PREFIX -DBUILD_ZLIB=OFF -DBUILD_ZENLIB=OFF -DENABLE_BROTLI=OFF -DBUILD_BROTLI=OFF \
     -DCMAKE_PREFIX_PATH=$PREFIX
   cmake --build build/mediainfolib -j$(nproc) && cmake --install build/mediainfolib

@@ -113,6 +113,18 @@ static void reg_delete_tree(HKEY root, const char *path)
     RegDeleteKeyA(root, path);
 }
 
+static void reg_delete_if_empty(HKEY root, const char *path)
+{
+    HKEY k;
+    DWORD subkeys = 1, values = 1;
+    if (RegOpenKeyExA(root, path, 0, KEY_READ, &k) != ERROR_SUCCESS)
+        return;
+    RegQueryInfoKeyA(k, NULL, NULL, NULL, &subkeys, NULL, NULL, &values, NULL, NULL, NULL, NULL);
+    RegCloseKey(k);
+    if (subkeys == 0 && values == 0)
+        RegDeleteKeyA(root, path);
+}
+
 static BOOL file_exists(const char *path)
 {
     DWORD a = GetFileAttributesA(path);
@@ -237,6 +249,7 @@ static void reregister(HWND dlg)
     }
     refresh_filters(dlg);
     MessageBoxA(dlg, report, APPNAME, MB_OK | MB_ICONINFORMATION);
+    refresh_filters(dlg);
 }
 
 /* ---- leave to Windows ---- */
@@ -383,6 +396,8 @@ static void reset_settings(HWND dlg)
     reg_delete_tree(HKEY_CURRENT_USER, "Software\\LAV\\Video");
     reg_delete_tree(HKEY_CURRENT_USER, "Software\\LAV\\Audio");
     reg_delete_tree(HKEY_CURRENT_USER, "Software\\Dusk\\Formats");
+    reg_delete_if_empty(HKEY_CURRENT_USER, "Software\\LAV");
+    reg_delete_if_empty(HKEY_CURRENT_USER, "Software\\Dusk");
     load_formats(dlg);
     MessageBoxA(dlg, "Settings reset. Players that are open keep the old settings until they are closed.", APPNAME,
                 MB_OK | MB_ICONINFORMATION);
@@ -436,6 +451,7 @@ static int find_broken(BROKEN *out, int max)
 static void broken_filters(HWND dlg)
 {
     BROKEN b[32];
+    BOOL ours;
     char msg[4096];
     int n = find_broken(b, 32), i;
     if (n == 0) {
@@ -454,13 +470,26 @@ static void broken_filters(HWND dlg)
     msg[sizeof msg - 1] = 0;
     if (MessageBoxA(dlg, msg, APPNAME, MB_YESNO | MB_ICONQUESTION) != IDYES)
         return;
+    ours = FALSE;
     for (i = 0; i < n; i++) {
         char key[256];
+        unsigned f;
         _snprintf(key, sizeof key, "%s\\%s", DS_INSTANCE, b[i].clsid);
         key[sizeof key - 1] = 0;
         reg_delete_tree(HKEY_CLASSES_ROOT, key);
+        for (f = 0; f < NFILTERS; f++)
+            if (!lstrcmpiA(b[i].clsid, filters[f].clsid))
+                ours = TRUE;
     }
-    MessageBoxA(dlg, "Removed.", APPNAME, MB_OK | MB_ICONINFORMATION);
+    refresh_filters(dlg);
+    if (ours) {
+        /* a Dusk filter's entry pointed at a missing file: put the real one back */
+        MessageBoxA(dlg, "Removed. One of them was a Dusk filter, so Dusk's filters will now be registered again.",
+                    APPNAME, MB_OK | MB_ICONINFORMATION);
+        reregister(dlg);
+    } else {
+        MessageBoxA(dlg, "Removed.", APPNAME, MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 /* ---- dialog ---- */
@@ -476,6 +505,12 @@ static INT_PTR CALLBACK dlgproc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         load_formats(dlg);
         refresh_assoc(dlg);
         return TRUE;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE) {
+            refresh_filters(dlg);
+            refresh_assoc(dlg);
+        }
+        return FALSE;
     case WM_COMMAND:
         for (i = 0; i < NFILTERS; i++)
             if (LOWORD(wp) == filters[i].idSettings) {

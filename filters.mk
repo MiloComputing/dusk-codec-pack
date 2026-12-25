@@ -64,11 +64,12 @@ $(OUT)/libdsu.a: $(call obj,$(DSU_SRCS))
 $(OUT)/libdmx.a: $(call obj,$(DMX_SRCS))
 	$(AR) rcs $@ $^
 
-# .rc files use Windows paths: copy with forward slashes, then compile.
+# .rc files use Windows paths: copy with forward slashes (keeping \n, \t
+# and other string escapes), then compile.
 $(OUT)/obj/%.res.o: $(LAV)/%.rc
 	@mkdir -p $(dir $@)
-	sed 's|\\\\|/|g; s|\\|/|g' $< > $(OUT)/obj/$*.fixed.rc
-	for f in $(dir $<)*.rc2; do [ -f "$$f" ] && sed 's|\\\\|/|g; s|\\|/|g' "$$f" > $(dir $@)$$(basename "$$f"); done; true
+	perl -pe 's|\\\\|/|g; s|\\(?![ntra"0-9])|/|g' $< > $(OUT)/obj/$*.fixed.rc
+	for f in $(dir $<)*.rc2; do [ -f "$$f" ] && perl -pe 's|\\\\|/|g; s|\\(?![ntra"0-9])|/|g' "$$f" > $(dir $@)$$(basename "$$f"); done; true
 	$(WINDRES) -DDUSK_W9X -I$(dir $@) -I$(dir $<) -I$(LAV)/include -I$(LAV)/common/includes -I$(DUSK)/include-w9x \
 	  -I$(DUSK)/include-w9x/case -c 65001 $(OUT)/obj/$*.fixed.rc -o $@
 

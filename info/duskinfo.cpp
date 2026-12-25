@@ -239,6 +239,15 @@ static void open_dialog()
 static void save_dialog()
 {
     char file[MAX_PATH] = "";
+    if (g_file[0]) {
+        /* default name: the media file's name with .txt */
+        const char *base = strrchr(g_file, '\\');
+        lstrcpynA(file, base ? base + 1 : g_file, sizeof file - 8);
+        char *dot = strrchr(file, '.');
+        if (dot)
+            *dot = 0;
+        strcat(file, ".txt");
+    }
     OPENFILENAMEA ofn;
     ZeroMemory(&ofn, sizeof ofn);
     ofn.lStructSize = OPENFILENAME_SIZE_VERSION_400A;

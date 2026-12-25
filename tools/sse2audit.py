@@ -27,6 +27,11 @@ PAT = {
 RX = {k: re.compile(v) for k, v in PAT.items()}
 
 
+# MinGW's linker script puts these data tables in .text; objdump decodes
+# them as instructions, which gives false hits.
+DATA_IN_TEXT = {'.gcc_except_table'}
+
+
 def level_of(ins):
     for lv in reversed(LEVELS):
         if RX[lv].search(ins):
@@ -48,7 +53,7 @@ def main():
             if m:
                 cur = m.group(1)
                 continue
-            if '\t' not in line:
+            if '\t' not in line or cur in DATA_IN_TEXT:
                 continue
             lv = level_of(line.split('\t', 1)[1].strip())
             if lv and (cur not in best or LEVELS.index(lv) > LEVELS.index(best[cur])):
