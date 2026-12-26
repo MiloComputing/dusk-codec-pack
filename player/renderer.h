@@ -6,6 +6,8 @@
 #include <streams.h>
 
 #define WM_DUSK_VIDEOSIZE (WM_APP + 2) // wParam = MAKEWPARAM(width, height), lParam = MAKELPARAM(arx, ary)
+#define WM_DUSK_STEPDONE (WM_APP + 3)  // a frame step has shown the next frame
+#define WM_DUSK_VIDEOEOS (WM_APP + 4)  // the video stream has ended
 
 class CDuskRenderer : public CBaseVideoRenderer
 {
@@ -18,6 +20,15 @@ class CDuskRenderer : public CBaseVideoRenderer
     HRESULT SetMediaType(const CMediaType *pmt);
     HRESULT DoRenderSample(IMediaSample *pSample);
     void OnReceiveFirstSample(IMediaSample *pSample);
+    HRESULT ShouldDrawSampleNow(IMediaSample *pSample, REFERENCE_TIME *ptrStart, REFERENCE_TIME *ptrEnd);
+    HRESULT EndOfStream();
+
+    // Frame step: the player runs the graph after this; the renderer draws
+    // frames at once and posts WM_DUSK_STEPDONE when one newer than the frame
+    // on screen has been drawn. (Windows' frame stepping needs a renderer
+    // that supports it, which a CBaseVideoRenderer does not.)
+    void BeginStep();
+    void CancelStep();
 
     // Called by the player (UI thread) for WM_PAINT and window changes.
     void Paint(HDC hdc);
@@ -38,4 +49,6 @@ class CDuskRenderer : public CBaseVideoRenderer
     BYTE *m_frame;             // last frame, for repaints
     DWORD m_frameSize;
     BOOL m_haveFrame;
+    BOOL m_stepping;
+    REFERENCE_TIME m_lastStart, m_stepFrom; // start time of the frame on screen
 };

@@ -7,7 +7,7 @@ static const GUID CLSID_DuskRenderer = {0x3c1f5a7e, 0x2b6d, 0x4e8a, {0x9d, 0x41,
 CDuskRenderer::CDuskRenderer(HWND video, HWND notify, HRESULT *phr)
     : CBaseVideoRenderer(CLSID_DuskRenderer, NAME("Dusk Video Renderer"), NULL, phr), m_video(video),
       m_notify(notify), m_arx(0), m_ary(0), m_mode(0), m_fixx(4), m_fixy(3), m_frame(NULL), m_frameSize(0),
-      m_haveFrame(FALSE)
+      m_haveFrame(FALSE), m_stepping(FALSE), m_lastStart(0), m_stepFrom(0)
 {
     ZeroMemory(&m_bih, sizeof m_bih);
     SetRectEmpty(&m_src);
@@ -104,8 +104,20 @@ HRESULT CDuskRenderer::DoRenderSample(IMediaSample *pSample)
     BYTE *data = NULL;
     if (FAILED(pSample->GetPointer(&data)) || !data)
         return E_POINTER;
+    REFERENCE_TIME start = 0, stop = 0;
+    BOOL timed = SUCCEEDED(pSample->GetTime(&start, &stop));
+    BOOL stepDone = FALSE;
     {
         CAutoLock l(&m_lock);
+        if (timed)
+        {
+            if (m_stepping && start > m_stepFrom)
+            {
+                m_stepping = FALSE;
+                stepDone = TRUE;
+            }
+            m_lastStart = start;
+        }
         DWORD n = (DWORD)pSample->GetActualDataLength();
         if (n > m_frameSize)
             n = m_frameSize;
@@ -121,7 +133,39 @@ HRESULT CDuskRenderer::DoRenderSample(IMediaSample *pSample)
         Draw(hdc);
         ReleaseDC(m_video, hdc);
     }
+    if (stepDone)
+        PostMessageA(m_notify, WM_DUSK_STEPDONE, 0, 0);
     return S_OK;
+}
+
+HRESULT CDuskRenderer::ShouldDrawSampleNow(IMediaSample *pSample, REFERENCE_TIME *ptrStart, REFERENCE_TIME *ptrEnd)
+{
+    {
+        CAutoLock l(&m_lock);
+        if (m_stepping)
+            return S_OK; // stepping: draw now, don't wait for the clock
+    }
+    return CBaseVideoRenderer::ShouldDrawSampleNow(pSample, ptrStart, ptrEnd);
+}
+
+HRESULT CDuskRenderer::EndOfStream()
+{
+    HRESULT hr = CBaseVideoRenderer::EndOfStream();
+    PostMessageA(m_notify, WM_DUSK_VIDEOEOS, 0, 0);
+    return hr;
+}
+
+void CDuskRenderer::BeginStep()
+{
+    CAutoLock l(&m_lock);
+    m_stepFrom = m_lastStart;
+    m_stepping = TRUE;
+}
+
+void CDuskRenderer::CancelStep()
+{
+    CAutoLock l(&m_lock);
+    m_stepping = FALSE;
 }
 
 // Show the first frame while paused (after open, or after a seek).

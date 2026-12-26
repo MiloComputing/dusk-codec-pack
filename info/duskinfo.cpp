@@ -178,6 +178,9 @@ static void fill_tree(MediaInfo &mi)
             TreeView_Expand(g_tree, node, TVE_EXPAND);
         }
     }
+    HTREEITEM first = TreeView_GetRoot(g_tree);
+    if (first)
+        TreeView_EnsureVisible(g_tree, first); // start at the top, not the last stream
 }
 
 static void show_view()
@@ -248,6 +251,14 @@ static void save_dialog()
             *dot = 0;
         strcat(file, ".txt");
     }
+    char dir[MAX_PATH] = "";
+    if (g_file[0]) {
+        /* start in the media file's folder */
+        lstrcpynA(dir, g_file, sizeof dir);
+        char *slash = strrchr(dir, '\\');
+        if (slash)
+            *slash = 0;
+    }
     OPENFILENAMEA ofn;
     ZeroMemory(&ofn, sizeof ofn);
     ofn.lStructSize = OPENFILENAME_SIZE_VERSION_400A;
@@ -256,6 +267,7 @@ static void save_dialog()
     ofn.lpstrFile = file;
     ofn.nMaxFile = sizeof file;
     ofn.lpstrDefExt = "txt";
+    ofn.lpstrInitialDir = dir[0] ? dir : NULL;
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY;
     if (!GetSaveFileNameA(&ofn))
         return;

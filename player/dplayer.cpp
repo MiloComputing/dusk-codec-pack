@@ -23,6 +23,7 @@
 #define APPNAME "Dusk Player"
 #define REGKEY "Software\\Dusk\\Player"
 #define WM_GRAPHNOTIFY (WM_APP + 1)
+#define WM_DUSK_OPENDONE (WM_APP + 5) // wParam = HRESULT of RenderFile
 #define TIMER_UI 1
 
 enum { IDC_SEEK = 2001, IDC_PLAY, IDC_STOP, IDC_VOLUME, IDC_STATUSBAR };
@@ -53,6 +54,18 @@ static int g_onTop;      // 0 default, 1 always, 2 while playing
 static int g_frameMode;  // 0 from inside (DAR), 1 stretch
 static int g_aspect;     // 0 DAR, 1 4:3, 2 16:9
 static BOOL g_repeat;
+static BOOL g_multiInstance;  // MPC-HC's default: one player for every file
+static int g_winX = CW_USEDEFAULT, g_winY = CW_USEDEFAULT;
+
+// open in progress (RenderFile runs on a worker thread so the window keeps
+// painting and answering while a slow file opens)
+static HANDLE g_openThread;
+static std::string g_opening;
+// end of file: Windows' EC_COMPLETE waits for every renderer, and a slow
+// sound path can deliver it long after the picture has ended
+static BOOL g_videoEOS, g_ended;
+static int g_eosTicks;
+static BOOL g_closing;
 
 // ---- small helpers ----
 static void msgbox(const char *text, UINT icon = MB_ICONEXCLAMATION)
@@ -116,6 +129,17 @@ static void load_settings()
     g_showControls = reg_dword(k, "ShowControls", 1);
     g_showStatus = reg_dword(k, "ShowStatus", 1);
     g_onTop = (int)reg_dword(k, "OnTop", 0) % 3;
+    g_multiInstance = reg_dword(k, "MultipleInstances", 0);
+    {
+        int x = (int)reg_dword(k, "WindowX", 0x80000000), y = (int)reg_dword(k, "WindowY", 0x80000000);
+        // only if the saved corner is on the current screen
+        if (x != (int)0x80000000 && y != (int)0x80000000 && x > -32 && y > -32 &&
+            x < GetSystemMetrics(SM_CXSCREEN) - 64 && y < GetSystemMetrics(SM_CYSCREEN) - 64)
+        {
+            g_winX = x;
+            g_winY = y;
+        }
+    }
     for (int i = 0; i < 10; i++)
     {
         char name[16], path[MAX_PATH];
@@ -139,6 +163,17 @@ static void save_settings()
     v = g_showControls; RegSetValueExA(k, "ShowControls", 0, REG_DWORD, (BYTE *)&v, sizeof v);
     v = g_showStatus; RegSetValueExA(k, "ShowStatus", 0, REG_DWORD, (BYTE *)&v, sizeof v);
     v = g_onTop; RegSetValueExA(k, "OnTop", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    v = g_multiInstance; RegSetValueExA(k, "MultipleInstances", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    if (g_main && !g_fullscreen)
+    {
+        WINDOWPLACEMENT wp;
+        wp.length = sizeof wp;
+        if (GetWindowPlacement(g_main, &wp))
+        {
+            v = (DWORD)wp.rcNormalPosition.left; RegSetValueExA(k, "WindowX", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+            v = (DWORD)wp.rcNormalPosition.top; RegSetValueExA(k, "WindowY", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+        }
+    }
     for (int i = 0; i < 10; i++)
     {
         char name[16];
@@ -237,9 +272,9 @@ static std::vector<AudioItem> audio_tracks()
     IAMStreamSelect *ss = stream_select();
     if (!ss)
         return out;
-    long count = 0;
+    DWORD count = 0;
     ss->Count(&count);
-    for (long i = 0; i < count; i++)
+    for (long i = 0; i < (long)count; i++)
     {
         AM_MEDIA_TYPE *mt = NULL;
         DWORD flags = 0, group = 0;
@@ -510,9 +545,39 @@ static void apply_volume()
     g_audio->put_Volume(db);
 }
 
+static void wait_open_thread()
+{
+    // let RenderFile give up, then wait for the worker, still answering messages
+    if (g_graph)
+        g_graph->Abort();
+    while (g_openThread && MsgWaitForMultipleObjects(1, &g_openThread, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
+    {
+        MSG m;
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+        {
+            if (m.message == WM_DUSK_OPENDONE)
+                continue; // this open is being cancelled
+            TranslateMessage(&m);
+            DispatchMessageA(&m);
+        }
+    }
+    if (g_openThread)
+        CloseHandle(g_openThread);
+    g_openThread = NULL;
+    MSG m;
+    while (PeekMessageA(&m, g_main, WM_DUSK_OPENDONE, WM_DUSK_OPENDONE, PM_REMOVE))
+        ;
+}
+
 static void close_media()
 {
     KillTimer(g_main, TIMER_UI);
+    if (g_openThread)
+        wait_open_thread();
+    g_opening.clear();
+    g_videoEOS = g_ended = FALSE;
+    if (g_renderer)
+        g_renderer->CancelStep();
     if (g_control)
         g_control->Stop();
     if (g_events)
@@ -551,10 +616,16 @@ static BOOL renderer_connected()
     return FALSE;
 }
 
+static void seek_to(LONGLONG t);
+
 static void play()
 {
     if (!g_control)
         return;
+    if (g_ended)
+        seek_to(0); // Play after the end starts again, as in MPC-HC
+    if (g_renderer)
+        g_renderer->CancelStep();
     g_control->Run();
     SetWindowTextA(g_play, "Pause");
     apply_ontop(TRUE);
@@ -575,10 +646,22 @@ static BOOL is_playing()
     return g_control && SUCCEEDED(g_control->GetState(50, &s)) && s == State_Running;
 }
 
+static DWORD WINAPI open_thread(LPVOID arg)
+{
+    std::wstring *w = (std::wstring *)arg;
+    CoInitialize(NULL);
+    HRESULT hr = g_graph->RenderFile(w->c_str(), NULL);
+    CoUninitialize();
+    delete w;
+    PostMessageA(g_main, WM_DUSK_OPENDONE, (WPARAM)hr, 0);
+    return 0;
+}
+
+static void finish_open(HRESULT hr);
+
 static BOOL open_media(const std::string &path)
 {
     close_media();
-    HCURSOR old = SetCursor(LoadCursor(NULL, IDC_WAIT));
     SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM) "Opening...");
     HRESULT hr = CoCreateInstance(CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER, IID_IGraphBuilder, (void **)&g_graph);
     if (SUCCEEDED(hr))
@@ -589,10 +672,32 @@ static BOOL open_media(const std::string &path)
         // in the graph before rendering, so DirectShow connects video to it
         // instead of adding Windows' Video Renderer
         g_graph->AddFilter(g_renderer, L"Dusk Video Renderer");
-        std::wstring w = widen(path);
-        hr = g_graph->RenderFile(w.c_str(), NULL);
+        g_opening = path;
+        DWORD id;
+        g_openThread = CreateThread(NULL, 0, open_thread, new std::wstring(widen(path)), 0, &id);
+        if (!g_openThread)
+            hr = HRESULT_FROM_WIN32(GetLastError());
     }
-    SetCursor(old);
+    InvalidateRect(g_video, NULL, TRUE);
+    if (FAILED(hr))
+    {
+        g_opening = path;
+        finish_open(hr);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void finish_open(HRESULT hr)
+{
+    std::string path = g_opening;
+    if (g_openThread)
+    {
+        WaitForSingleObject(g_openThread, INFINITE);
+        CloseHandle(g_openThread);
+        g_openThread = NULL;
+    }
+    g_opening.clear();
     if (FAILED(hr))
     {
         char m[MAX_PATH + 128];
@@ -600,7 +705,7 @@ static BOOL open_media(const std::string &path)
         m[sizeof m - 1] = 0;
         close_media();
         msgbox(m);
-        return FALSE;
+        return;
     }
     if (!renderer_connected())
     {
@@ -638,7 +743,6 @@ static BOOL open_media(const std::string &path)
     }
     play();
     SetTimer(g_main, TIMER_UI, 250, NULL);
-    return TRUE;
 }
 
 static void seek_to(LONGLONG t)
@@ -649,6 +753,7 @@ static void seek_to(LONGLONG t)
         t = 0;
     if (g_duration && t > g_duration)
         t = g_duration;
+    g_ended = g_videoEOS = FALSE;
     g_seeking->SetPositions(&t, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
 }
 
@@ -661,16 +766,48 @@ static void seek_by(LONGLONG delta)
 
 static void frame_step()
 {
-    if (!g_graph)
+    if (!g_control || !g_renderer)
         return;
-    IVideoFrameStep *fs = NULL;
-    if (SUCCEEDED(g_graph->QueryInterface(IID_IVideoFrameStep, (void **)&fs)))
+    if (g_ended)
+        return;
+    OAFilterState st = State_Stopped;
+    g_control->GetState(0, &st);
+    if (st != State_Paused)
     {
-        if (is_playing())
-            pause();
-        fs->Step(1, NULL);
-        fs->Release();
+        // stopped or playing: pause first, which shows the current frame
+        pause();
+        g_control->GetState(2000, &st);
+        if (st != State_Paused)
+            return;
     }
+    g_renderer->BeginStep();
+    g_control->Run(); // the renderer posts WM_DUSK_STEPDONE after one new frame
+}
+
+static void step_done()
+{
+    if (g_control)
+        g_control->Pause();
+    SetWindowTextA(g_play, "Play");
+}
+
+static void end_of_file()
+{
+    if (g_ended)
+        return;
+    if (g_repeat)
+    {
+        seek_to(0);
+        play();
+        return;
+    }
+    if (g_renderer)
+        g_renderer->CancelStep();
+    if (g_control)
+        g_control->Pause();
+    SetWindowTextA(g_play, "Play");
+    apply_ontop(FALSE);
+    g_ended = TRUE;
 }
 
 static void update_ui()
@@ -679,6 +816,14 @@ static void update_ui()
     char a[32], b[32], line[96];
     if (g_seeking)
         g_seeking->GetCurrentPosition(&cur);
+    // The picture has ended: if Windows' end-of-file notice is held up by
+    // the sound renderer, end anyway once the clock reaches the end, or
+    // after two seconds.
+    if (g_videoEOS && !g_ended)
+    {
+        if (++g_eosTicks >= 8 || (g_duration > 0 && cur >= g_duration))
+            end_of_file();
+    }
     if (g_duration > 0 && !g_seekDragging)
         SendMessageA(g_seek, TBM_SETPOS, TRUE, (LPARAM)(cur * 1000 / g_duration));
     format_time(cur, a, sizeof a);
@@ -686,7 +831,7 @@ static void update_ui()
     OAFilterState s = State_Stopped;
     if (g_control)
         g_control->GetState(0, &s);
-    const char *st = s == State_Running ? "Playing" : s == State_Paused ? "Paused" : "Stopped";
+    const char *st = g_ended ? "Finished" : s == State_Running ? "Playing" : s == State_Paused ? "Paused" : "Stopped";
     _snprintf(line, sizeof line, "%s    %s / %s", st, a, b);
     line[sizeof line - 1] = 0;
     SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)line);
@@ -830,7 +975,7 @@ static void on_command(UINT id)
         if (!g_file.empty())
             run_tool("DUSKINFO.EXE", g_file);
         break;
-    case ID_FILE_EXIT: DestroyWindow(g_main); break;
+    case ID_FILE_EXIT: PostMessageA(g_main, WM_CLOSE, 0, 0); break;
     case ID_VIEW_SEEKER: g_showSeek = !g_showSeek; layout(); break;
     case ID_VIEW_CONTROLS: g_showControls = !g_showControls; layout(); break;
     case ID_VIEW_STATUS: g_showStatus = !g_showStatus; layout(); break;
@@ -857,6 +1002,8 @@ static void on_command(UINT id)
     case ID_PLAY_STOP:
         if (g_control)
         {
+            if (g_renderer)
+                g_renderer->CancelStep();
             g_control->Pause();
             seek_to(0);
             g_control->Stop();
@@ -890,7 +1037,7 @@ static void on_command(UINT id)
         break;
     case ID_HELP_ABOUT:
         MessageBoxA(g_main,
-                    "Dusk Player 0.2, part of Dusk Codec Pack.\n\n"
+                    "Dusk Player 0.3, part of Dusk Codec Pack.\n\n"
                     "Menus, commands and default keys follow Media Player Classic - Home Cinema.\n"
                     "GNU General Public License v3.",
                     APPNAME, MB_OK | MB_ICONINFORMATION);
@@ -913,16 +1060,8 @@ static void on_graph_event()
         g_events->FreeEventParams(code, p1, p2);
         if (code == EC_COMPLETE)
         {
-            if (g_repeat)
-            {
-                seek_to(0);
-                play();
-            }
-            else
-            {
-                pause();
-                update_ui();
-            }
+            end_of_file();
+            update_ui();
         }
         else if (code == EC_ERRORABORT || code == EC_USERABORT)
         {
@@ -939,19 +1078,23 @@ static LRESULT CALLBACK video_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
-        if (g_renderer)
+        if (g_renderer && g_renderer->HasFrame())
             g_renderer->Paint(hdc);
         else
         {
             RECT rc;
             GetClientRect(hwnd, &rc);
             FillRect(hdc, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
-            if (!g_file.empty())
+            std::string shown = !g_opening.empty() ? "Opening " + g_opening + "..." : g_file;
+            if (!shown.empty())
             {
-                const char *base = strrchr(g_file.c_str(), '\\');
+                const char *full = !g_opening.empty() ? g_opening.c_str() : g_file.c_str();
+                const char *base = strrchr(full, '\\');
+                std::string label = !g_opening.empty() ? std::string("Opening ") + (base ? base + 1 : full) + "..."
+                                                       : std::string(base ? base + 1 : full);
                 SetBkMode(hdc, TRANSPARENT);
                 SetTextColor(hdc, RGB(160, 160, 160));
-                DrawTextA(hdc, base ? base + 1 : g_file.c_str(), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                DrawTextA(hdc, label.c_str(), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
         }
         EndPaint(hwnd, &ps);
@@ -1052,6 +1195,46 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_GRAPHNOTIFY:
         on_graph_event();
         return 0;
+    case WM_DUSK_OPENDONE:
+        if (!g_opening.empty())
+            finish_open((HRESULT)wp);
+        return 0;
+    case WM_DUSK_STEPDONE:
+        step_done();
+        return 0;
+    case WM_DUSK_VIDEOEOS:
+        g_videoEOS = TRUE;
+        g_eosTicks = 0;
+        if (g_renderer)
+            g_renderer->CancelStep();
+        return 0;
+    case WM_COPYDATA: {
+        // a second DPLAYER started with a file hands it to us
+        COPYDATASTRUCT *cd = (COPYDATASTRUCT *)lp;
+        if (g_closing || !cd || cd->dwData != 0x44555348 /* 'DUSH' */)
+            return FALSE;
+        std::string f((const char *)cd->lpData, cd->cbData);
+        f = f.c_str();
+        if (IsIconic(hwnd))
+            ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+        if (!f.empty())
+            PostMessageA(hwnd, WM_APP + 6, 0, (LPARAM) new std::string(f));
+        return TRUE;
+    }
+    case WM_APP + 6: {
+        std::string *f = (std::string *)lp;
+        open_media(*f);
+        delete f;
+        return 0;
+    }
+    case WM_CLOSE:
+        // answer at once: the graph can take a while to stop on a slow machine
+        g_closing = TRUE;
+        save_settings();
+        ShowWindow(hwnd, SW_HIDE);
+        DestroyWindow(hwnd);
+        return 0;
     case WM_DUSK_VIDEOSIZE:
         InvalidateRect(g_video, NULL, FALSE);
         return 0;
@@ -1069,8 +1252,10 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             build_filter_menu();
         return 0;
     case WM_DESTROY:
+        g_closing = TRUE;
+        if (IsWindowVisible(hwnd))
+            save_settings();
         close_media();
-        save_settings();
         PostQuitMessage(0);
         return 0;
     }
@@ -1086,6 +1271,38 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     if (FAILED(CoInitialize(NULL)))
         return 1;
     load_settings();
+
+    // command line: a file name, quoted or not (Explorer passes "%1")
+    std::string arg = cmd ? cmd : "";
+    while (!arg.empty() && arg[0] == ' ')
+        arg.erase(0, 1);
+    if (!arg.empty() && arg[0] == '"')
+        arg = arg.substr(1, arg.find('"', 1) - 1);
+    while (!arg.empty() && arg[arg.size() - 1] == ' ')
+        arg.erase(arg.size() - 1);
+
+    if (!g_multiInstance)
+    {
+        // one player for every file, like MPC-HC's default: hand the file to
+        // a running Dusk Player. If it doesn't take it (it is closing), go on.
+        HWND other = FindWindowA("DuskPlayer", NULL);
+        if (other)
+        {
+            COPYDATASTRUCT cd;
+            cd.dwData = 0x44555348;
+            cd.cbData = (DWORD)arg.size() + 1;
+            cd.lpData = (void *)arg.c_str();
+            DWORD_PTR res = 0;
+            if (SendMessageTimeoutA(other, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 5000, &res) && res)
+            {
+                CoUninitialize();
+                return 0;
+            }
+        }
+    }
+
+    // keep the window and keys responsive while decoding uses the CPU
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 
     WNDCLASSA wc;
     ZeroMemory(&wc, sizeof wc);
@@ -1107,20 +1324,14 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     g_recentMenu = find_submenu(g_menu, ID_RECENT_FILES);
     g_audioMenu = find_submenu(g_menu, ID_AUDIOS);
     g_filterMenu = find_submenu(g_menu, ID_FILTERS);
-    CreateWindowExA(WS_EX_ACCEPTFILES, "DuskPlayer", APPNAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
-                    CW_USEDEFAULT, 480, 400, NULL, g_menu, hi, NULL);
+    CreateWindowExA(WS_EX_ACCEPTFILES, "DuskPlayer", APPNAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, g_winX,
+                    g_winY, 480, 400, NULL, g_menu, hi, NULL);
     build_recent_menu();
     update_checks();
     apply_ontop(FALSE);
     ShowWindow(g_main, show);
     UpdateWindow(g_main);
 
-    // command line: a file name, quoted or not (Explorer passes "%1")
-    std::string arg = cmd ? cmd : "";
-    while (!arg.empty() && arg[0] == ' ')
-        arg.erase(0, 1);
-    if (!arg.empty() && arg[0] == '"')
-        arg = arg.substr(1, arg.find('"', 1) - 1);
     if (!arg.empty())
         open_media(arg);
 
