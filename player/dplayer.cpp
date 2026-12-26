@@ -26,11 +26,12 @@
 #define WM_DUSK_OPENDONE (WM_APP + 5) // wParam = HRESULT of RenderFile
 #define TIMER_UI 1
 
-enum { IDC_SEEK = 2001, IDC_PLAY, IDC_STOP, IDC_VOLUME, IDC_STATUSBAR };
+enum { IDC_SEEK = 2001, IDC_VOLUME = 2004, IDC_STATUSBAR };
 
 // ---- state ----
 static HINSTANCE g_inst;
-static HWND g_main, g_video, g_seek, g_play, g_stop, g_volume, g_status;
+static HWND g_main, g_video, g_seek, g_toolbar, g_mutebar, g_volume, g_status;
+static double g_rate = 1.0;
 static HMENU g_menu;
 static std::string g_file;
 static std::vector<std::string> g_recent;
@@ -418,8 +419,102 @@ static void update_checks()
 }
 
 // ---- layout ----
-#define CTRL_H 26
+#define CTRL_H 28
 #define SEEK_H 22
+
+// ---- toolbar (MPC-HC's buttons and default layout) ----
+// image index in MPC-HC's buttons16.svg (see its PlayerToolBar.cpp)
+enum { IMG_PLAY = 0, IMG_PAUSE = 1, IMG_STOP = 2, IMG_PREV = 3, IMG_NEXT = 4, IMG_DECRATE = 7, IMG_INCRATE = 8,
+       IMG_STEP = 9, IMG_SOUND = 24, IMG_MUTED = 25 };
+
+static const struct { int cmd, img; BYTE style; const char *tip; } tb_buttons[] = {
+    {ID_PLAY_PLAY, IMG_PLAY, TBSTYLE_CHECKGROUP, "Play"},
+    {ID_PLAY_PAUSE, IMG_PAUSE, TBSTYLE_CHECKGROUP, "Pause"},
+    {ID_PLAY_STOP, IMG_STOP, TBSTYLE_CHECKGROUP, "Stop"},
+    {0, 0, TBSTYLE_SEP, NULL},
+    {ID_NAVIGATE_SKIPBACK, IMG_PREV, TBSTYLE_BUTTON, "Previous file"},
+    {ID_PLAY_DECRATE, IMG_DECRATE, TBSTYLE_BUTTON, "Decrease speed"},
+    {ID_PLAY_INCRATE, IMG_INCRATE, TBSTYLE_BUTTON, "Increase speed"},
+    {ID_NAVIGATE_SKIPFORWARD, IMG_NEXT, TBSTYLE_BUTTON, "Next file"},
+    {0, 0, TBSTYLE_SEP, NULL},
+    {ID_PLAY_FRAMESTEP, IMG_STEP, TBSTYLE_BUTTON, "Frame step"},
+};
+
+static HWND make_toolbar(HWND parent, int id)
+{
+    HWND tb = CreateWindowExA(0, TOOLBARCLASSNAMEA, "",
+                              WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | CCS_NORESIZE |
+                                  CCS_NODIVIDER | CCS_NOPARENTALIGN,
+                              0, 0, 0, 0, parent, (HMENU)(INT_PTR)id, g_inst, NULL);
+    SendMessageA(tb, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    // 24-bit strips on a magenta mask: works with every 9x comctl32
+    HIMAGELIST on = ImageList_LoadImageA(g_inst, MAKEINTRESOURCEA(IDB_TOOLBAR), 16, 0, RGB(255, 0, 255), IMAGE_BITMAP,
+                                         LR_CREATEDIBSECTION);
+    HIMAGELIST off = ImageList_LoadImageA(g_inst, MAKEINTRESOURCEA(IDB_TOOLBAR_DIS), 16, 0, RGB(255, 0, 255),
+                                          IMAGE_BITMAP, LR_CREATEDIBSECTION);
+    SendMessageA(tb, TB_SETIMAGELIST, 0, (LPARAM)on);
+    SendMessageA(tb, TB_SETDISABLEDIMAGELIST, 0, (LPARAM)off);
+    SendMessageA(tb, TB_SETBITMAPSIZE, 0, MAKELONG(16, 16));
+    SendMessageA(tb, TB_SETBUTTONSIZE, 0, MAKELONG(23, 22));
+    return tb;
+}
+
+static void create_toolbars(HWND parent)
+{
+    g_toolbar = make_toolbar(parent, 2010);
+    TBBUTTON b[sizeof tb_buttons / sizeof tb_buttons[0]];
+    ZeroMemory(b, sizeof b);
+    for (size_t i = 0; i < sizeof tb_buttons / sizeof tb_buttons[0]; i++)
+    {
+        b[i].iBitmap = tb_buttons[i].style == TBSTYLE_SEP ? 6 : tb_buttons[i].img;
+        b[i].idCommand = tb_buttons[i].cmd;
+        b[i].fsState = TBSTATE_ENABLED;
+        b[i].fsStyle = tb_buttons[i].style;
+    }
+    SendMessageA(g_toolbar, TB_ADDBUTTONS, sizeof tb_buttons / sizeof tb_buttons[0], (LPARAM)b);
+    g_mutebar = make_toolbar(parent, 2011);
+    TBBUTTON m;
+    ZeroMemory(&m, sizeof m);
+    m.iBitmap = IMG_SOUND;
+    m.idCommand = ID_VOLUME_MUTE;
+    m.fsState = TBSTATE_ENABLED;
+    m.fsStyle = TBSTYLE_CHECK;
+    SendMessageA(g_mutebar, TB_ADDBUTTONS, 1, (LPARAM)&m);
+}
+
+static const char *toolbar_tip(UINT cmd)
+{
+    if (cmd == ID_VOLUME_MUTE)
+        return g_muted ? "Unmute" : "Mute";
+    for (size_t i = 0; i < sizeof tb_buttons / sizeof tb_buttons[0]; i++)
+        if ((UINT)tb_buttons[i].cmd == cmd)
+            return tb_buttons[i].tip;
+    return NULL;
+}
+
+// 0 stopped, 1 playing, 2 paused: the checked button of Play/Pause/Stop
+static void set_play_state(int st)
+{
+    SendMessageA(g_toolbar, TB_CHECKBUTTON, ID_PLAY_PLAY, MAKELONG(st == 1, 0));
+    SendMessageA(g_toolbar, TB_CHECKBUTTON, ID_PLAY_PAUSE, MAKELONG(st == 2, 0));
+    SendMessageA(g_toolbar, TB_CHECKBUTTON, ID_PLAY_STOP, MAKELONG(st == 0, 0));
+}
+
+static void update_toolbar_enabled(BOOL media, BOOL video, BOOL seekable)
+{
+    static const int all[] = {ID_PLAY_PLAY, ID_PLAY_PAUSE, ID_PLAY_STOP, ID_PLAY_DECRATE, ID_PLAY_INCRATE};
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++)
+        SendMessageA(g_toolbar, TB_ENABLEBUTTON, all[i], MAKELONG(media, 0));
+    SendMessageA(g_toolbar, TB_ENABLEBUTTON, ID_PLAY_FRAMESTEP, MAKELONG(media && video, 0));
+    SendMessageA(g_toolbar, TB_ENABLEBUTTON, ID_NAVIGATE_SKIPBACK, MAKELONG(seekable, 0));
+    SendMessageA(g_toolbar, TB_ENABLEBUTTON, ID_NAVIGATE_SKIPFORWARD, MAKELONG(seekable, 0));
+}
+
+static void update_mute_button()
+{
+    SendMessageA(g_mutebar, TB_CHECKBUTTON, ID_VOLUME_MUTE, MAKELONG(g_muted, 0));
+    SendMessageA(g_mutebar, TB_CHANGEBITMAP, ID_VOLUME_MUTE, MAKELPARAM(g_muted ? IMG_MUTED : IMG_SOUND, 0));
+}
 
 static void layout()
 {
@@ -439,12 +534,12 @@ static void layout()
     if (ctrl)
     {
         y -= CTRL_H;
-        MoveWindow(g_play, 4, y + 2, 60, CTRL_H - 4, TRUE);
-        MoveWindow(g_stop, 68, y + 2, 60, CTRL_H - 4, TRUE);
+        MoveWindow(g_toolbar, 2, y + 2, w - 142 > 0 ? w - 142 : 0, CTRL_H - 2, TRUE);
+        MoveWindow(g_mutebar, w - 136, y + 2, 26, CTRL_H - 2, TRUE);
         MoveWindow(g_volume, w - 110, y + 2, 106, CTRL_H - 4, TRUE);
     }
-    ShowWindow(g_play, ctrl ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_stop, ctrl ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_toolbar, ctrl ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_mutebar, ctrl ? SW_SHOW : SW_HIDE);
     ShowWindow(g_volume, ctrl ? SW_SHOW : SW_HIDE);
     if (seek)
     {
@@ -594,7 +689,9 @@ static void close_media()
     g_duration = 0;
     g_file.clear();
     SendMessageA(g_seek, TBM_SETPOS, TRUE, 0);
-    SetWindowTextA(g_play, "Play");
+    set_play_state(0);
+    g_rate = 1.0;
+    update_toolbar_enabled(FALSE, FALSE, FALSE);
     SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM) "Closed");
     InvalidateRect(g_video, NULL, TRUE);
     set_title();
@@ -627,7 +724,7 @@ static void play()
     if (g_renderer)
         g_renderer->CancelStep();
     g_control->Run();
-    SetWindowTextA(g_play, "Pause");
+    set_play_state(1);
     apply_ontop(TRUE);
 }
 
@@ -636,7 +733,7 @@ static void pause()
     if (!g_control)
         return;
     g_control->Pause();
-    SetWindowTextA(g_play, "Play");
+    set_play_state(2);
     apply_ontop(FALSE);
 }
 
@@ -741,6 +838,7 @@ static void finish_open(HRESULT hr)
         g_control->GetState(2000, &s);
         zoom(0);
     }
+    update_toolbar_enabled(TRUE, g_renderer != NULL, TRUE);
     play();
     SetTimer(g_main, TIMER_UI, 250, NULL);
 }
@@ -762,6 +860,18 @@ static void seek_by(LONGLONG delta)
     LONGLONG cur = 0;
     if (g_seeking && SUCCEEDED(g_seeking->GetCurrentPosition(&cur)))
         seek_to(cur + delta);
+}
+
+static void set_rate(double r)
+{
+    if (!g_seeking)
+        return;
+    if (r < 0.25)
+        r = 0.25;
+    if (r > 4.0)
+        r = 4.0;
+    if (SUCCEEDED(g_seeking->SetRate(r)))
+        g_rate = r;
 }
 
 static void frame_step()
@@ -788,7 +898,7 @@ static void step_done()
 {
     if (g_control)
         g_control->Pause();
-    SetWindowTextA(g_play, "Play");
+    set_play_state(2);
 }
 
 static void end_of_file()
@@ -805,7 +915,7 @@ static void end_of_file()
         g_renderer->CancelStep();
     if (g_control)
         g_control->Pause();
-    SetWindowTextA(g_play, "Play");
+    set_play_state(2);
     apply_ontop(FALSE);
     g_ended = TRUE;
 }
@@ -832,7 +942,10 @@ static void update_ui()
     if (g_control)
         g_control->GetState(0, &s);
     const char *st = g_ended ? "Finished" : s == State_Running ? "Playing" : s == State_Paused ? "Paused" : "Stopped";
-    _snprintf(line, sizeof line, "%s    %s / %s", st, a, b);
+    if (g_rate != 1.0)
+        _snprintf(line, sizeof line, "%s    %s / %s    x%g", st, a, b, g_rate);
+    else
+        _snprintf(line, sizeof line, "%s    %s / %s", st, a, b);
     line[sizeof line - 1] = 0;
     SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)line);
 }
@@ -993,6 +1106,14 @@ static void on_command(UINT id)
     case ID_ONTOP_ALWAYS: g_onTop = 1; apply_ontop(is_playing()); break;
     case ID_ONTOP_WHILEPLAYING: g_onTop = 2; apply_ontop(is_playing()); break;
     case ID_VIEW_OPTIONS: run_tool("DUSKTWK.EXE", ""); break;
+    case ID_PLAY_PLAY: play(); break;
+    case ID_PLAY_PAUSE:
+        if (g_control)
+            pause();
+        break;
+    case ID_PLAY_DECRATE: set_rate(g_rate / 2); break;
+    case ID_PLAY_INCRATE: set_rate(g_rate * 2); break;
+    case ID_PLAY_RESETRATE: set_rate(1.0); break;
     case ID_PLAY_PLAYPAUSE:
         if (is_playing())
             pause();
@@ -1007,7 +1128,7 @@ static void on_command(UINT id)
             g_control->Pause();
             seek_to(0);
             g_control->Stop();
-            SetWindowTextA(g_play, "Play");
+            set_play_state(0);
             apply_ontop(FALSE);
         }
         break;
@@ -1027,7 +1148,7 @@ static void on_command(UINT id)
         SendMessageA(g_volume, TBM_SETPOS, TRUE, g_volumePct);
         apply_volume();
         break;
-    case ID_VOLUME_MUTE: g_muted = !g_muted; apply_volume(); break;
+    case ID_VOLUME_MUTE: g_muted = !g_muted; apply_volume(); update_mute_button(); break;
     case ID_STREAM_AUDIO_NEXT: next_audio(); build_audio_menu(); break;
     case ID_NAVIGATE_SKIPBACK: open_neighbour(-1); break;
     case ID_NAVIGATE_SKIPFORWARD: open_neighbour(1); break;
@@ -1038,7 +1159,8 @@ static void on_command(UINT id)
     case ID_HELP_ABOUT:
         MessageBoxA(g_main,
                     "Dusk Player 0.3, part of Dusk Codec Pack.\n\n"
-                    "Menus, commands and default keys follow Media Player Classic - Home Cinema.\n"
+                    "Menus, commands, default keys and toolbar buttons come from\n"
+                    "Media Player Classic - Home Cinema (GPL v3).\n"
                     "GNU General Public License v3.",
                     APPNAME, MB_OK | MB_ICONINFORMATION);
         break;
@@ -1126,17 +1248,15 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                   g_inst, NULL);
         g_seek = CreateWindowExA(0, TRACKBAR_CLASSA, "", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS, 0, 0, 0, 0,
                                  hwnd, (HMENU)IDC_SEEK, g_inst, NULL);
-        g_play = CreateWindowExA(0, "BUTTON", "Play", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, hwnd,
-                                 (HMENU)IDC_PLAY, g_inst, NULL);
-        g_stop = CreateWindowExA(0, "BUTTON", "Stop", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, hwnd,
-                                 (HMENU)IDC_STOP, g_inst, NULL);
+        create_toolbars(hwnd);
         g_volume = CreateWindowExA(0, TRACKBAR_CLASSA, "", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS, 0, 0, 0, 0,
                                    hwnd, (HMENU)IDC_VOLUME, g_inst, NULL);
         g_status = CreateWindowExA(0, STATUSCLASSNAMEA, "", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, hwnd,
                                    (HMENU)IDC_STATUSBAR, g_inst, NULL);
         HFONT gui = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-        SendMessageA(g_play, WM_SETFONT, (WPARAM)gui, 0);
-        SendMessageA(g_stop, WM_SETFONT, (WPARAM)gui, 0);
+        (void)gui;
+        set_play_state(0);
+        update_toolbar_enabled(FALSE, FALSE, FALSE);
         SendMessageA(g_volume, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
         SendMessageA(g_volume, TBM_SETPOS, TRUE, g_volumePct);
         SendMessageA(g_seek, TBM_SETRANGE, TRUE, MAKELPARAM(0, 1000));
@@ -1149,13 +1269,28 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_video)
             InvalidateRect(g_video, NULL, FALSE);
         return 0;
+    case WM_NOTIFY: {
+        NMHDR *nh = (NMHDR *)lp;
+        if (nh->code == TTN_NEEDTEXTA)
+        {
+            TOOLTIPTEXTA *tt = (TOOLTIPTEXTA *)lp;
+            const char *t = toolbar_tip((UINT)nh->idFrom);
+            if (t)
+                lstrcpynA(tt->szText, t, sizeof tt->szText);
+            return 0;
+        }
+        if (nh->code == TTN_NEEDTEXTW)
+        {
+            TOOLTIPTEXTW *tt = (TOOLTIPTEXTW *)lp;
+            const char *t = toolbar_tip((UINT)nh->idFrom);
+            if (t)
+                MultiByteToWideChar(CP_ACP, 0, t, -1, tt->szText, sizeof tt->szText / sizeof tt->szText[0]);
+            return 0;
+        }
+        break;
+    }
     case WM_COMMAND:
-        if (LOWORD(wp) == IDC_PLAY)
-            on_command(ID_PLAY_PLAYPAUSE);
-        else if (LOWORD(wp) == IDC_STOP)
-            on_command(ID_PLAY_STOP);
-        else
-            on_command(LOWORD(wp));
+        on_command(LOWORD(wp));
         SetFocus(hwnd); // keep the keyboard shortcuts working after a button click
         return 0;
     case WM_HSCROLL:

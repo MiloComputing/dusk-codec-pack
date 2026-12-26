@@ -13,6 +13,8 @@ Dusk Codec Pack is free software. It is built from:
   libbluray, Copyright (C) 2009-2026 the libbluray authors, LGPL 2.1 or later
   MediaInfoLib and ZenLib (Dusk Info), Copyright (C) 2002-2026
       MediaArea.net SARL, BSD 2-clause and zlib licences
+  MPC-HC (Dusk Player's menus, command IDs, default keys and toolbar
+      buttons), Copyright (C) 2002-2026 see its Authors.txt, GPL v3 or later
   zlib, Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler, zlib license
   w9xcompat (Windows 9x API fallbacks) from Darkside, including code
       adapted from KernelEx (C) Xeno86 and contributors, GPL v2 or later

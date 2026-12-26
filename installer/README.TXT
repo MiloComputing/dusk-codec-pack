@@ -47,8 +47,9 @@ status and versions, opens each filter's settings, and has:
   Dusk Player when double-clicked ("Undo" restores the previous ones).
 - "Reset all Dusk settings" and "Find broken DirectShow filters".
 
-Dusk Player (Start menu) plays files through Dusk's filters. Its menus and
-keys follow Media Player Classic: Space play/pause, Left/Right seek 5 s,
+Dusk Player (Start menu) plays files through Dusk's filters. Its menus,
+keys and toolbar buttons come from Media Player Classic - Home Cinema:
+Space play/pause, Ctrl+Up/Down speed, Left/Right seek 5 s,
 Up/Down volume, Alt+Enter full screen, Page Up/Down previous/next file in
 the folder, Ctrl+G go to a time, A next audio track, Shift+F10 Dusk Info.
 Right-click the picture for the Play menu; Play > Filters opens the

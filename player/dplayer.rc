@@ -6,6 +6,11 @@
 
 IDI_APP ICON "dplayer.ico"
 
+// Toolbar buttons from MPC-HC (src/mpc-hc/res/buttons16.svg, GPL v3),
+// converted to bitmaps by tools/mpc_toolbar.py
+IDB_TOOLBAR BITMAP "toolbar.bmp"
+IDB_TOOLBAR_DIS BITMAP "toolbar_dis.bmp"
+
 IDR_MAINFRAME MENU
 BEGIN
     POPUP "&File"
@@ -61,6 +66,10 @@ BEGIN
         MENUITEM "Fra&me Step\tCtrl+Right",       ID_PLAY_FRAMESTEP
         MENUITEM "&Repeat File",                  ID_PLAY_REPEAT_ONEFILE
         MENUITEM SEPARATOR
+        MENUITEM "&Decrease Rate\tCtrl+Down",     ID_PLAY_DECRATE
+        MENUITEM "&Increase Rate\tCtrl+Up",       ID_PLAY_INCRATE
+        MENUITEM "R&eset Rate\tCtrl+R",           ID_PLAY_RESETRATE
+        MENUITEM SEPARATOR
         POPUP "&Filters"
         BEGIN
             MENUITEM "(none)",                    ID_FILTERS, GRAYED
@@ -108,6 +117,9 @@ BEGIN
     VK_RIGHT,       ID_PLAY_FRAMESTEP,          VIRTKEY, CONTROL
     VK_RIGHT,       ID_PLAY_SEEKFORWARDMED,     VIRTKEY
     VK_LEFT,        ID_PLAY_SEEKBACKWARDMED,    VIRTKEY
+    VK_UP,          ID_PLAY_INCRATE,            VIRTKEY, CONTROL
+    VK_DOWN,        ID_PLAY_DECRATE,            VIRTKEY, CONTROL
+    "R",            ID_PLAY_RESETRATE,          VIRTKEY, CONTROL
     VK_UP,          ID_VOLUME_UP,               VIRTKEY
     VK_DOWN,        ID_VOLUME_DOWN,             VIRTKEY
     "M",            ID_VOLUME_MUTE,             VIRTKEY, CONTROL
