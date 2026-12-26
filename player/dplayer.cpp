@@ -679,10 +679,15 @@ static void set_status(const char *text)
     SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)text);
 }
 
+// The time part is drawn by the player (WM_DRAWITEM), right-aligned inside
+// its own rectangle, rather than with the status bar's tab alignment.
+static char g_timeText[64];
+
 static void set_status_time(const char *text)
 {
-    std::string t = std::string("\t\t") + text; // two tabs: right-aligned
-    SendMessageA(g_status, SB_SETTEXTA, 1, (LPARAM)t.c_str());
+    lstrcpynA(g_timeText, text, sizeof g_timeText);
+    SendMessageA(g_status, SB_SETTEXTA, 1 | SBT_OWNERDRAW, (LPARAM)g_timeText);
+    InvalidateRect(g_status, NULL, FALSE);
 }
 
 // ---- toolbar (MPC-HC's buttons and default layout) ----
@@ -800,12 +805,17 @@ static void layout()
             HGDIOBJ of = SelectObject(sdc, (HFONT)SendMessageA(g_status, WM_GETFONT, 0, 0));
             SIZE sz;
             if (GetTextExtentPoint32A(sdc, "00:00:00 / 00:00:00  x0.25", 26, &sz))
-                tw = sz.cx + 36;
+                tw = sz.cx + 14;
             SelectObject(sdc, of);
             ReleaseDC(g_status, sdc);
         }
-        int parts[2] = {w - tw > 60 ? w - tw : 60, -1};
-        SendMessageA(g_status, SB_SETPARTS, 2, (LPARAM)parts);
+        // Three parts: state | time | the size grip. With the time in the
+        // last part, its right-aligned text ran under the grip, which cut
+        // ":10" off "00:00:04 / 00:00:10" (runs 21 and 22).
+        int grip = GetSystemMetrics(SM_CXVSCROLL) + 4;
+        int parts[3] = {w - tw - grip > 60 ? w - tw - grip : 60, w - grip > 80 ? w - grip : 80, -1};
+        SendMessageA(g_status, SB_SETPARTS, 3, (LPARAM)parts);
+        SendMessageA(g_status, SB_SETTEXTA, 2 | SBT_NOBORDERS, (LPARAM) "");
         RECT sr;
         GetWindowRect(g_status, &sr);
         y -= sr.bottom - sr.top;
@@ -1950,6 +1960,22 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_video)
             InvalidateRect(g_video, NULL, FALSE);
         return 0;
+    case WM_DRAWITEM: {
+        DRAWITEMSTRUCT *di = (DRAWITEMSTRUCT *)lp;
+        if (di->hwndItem == g_status && di->itemID == 1)
+        {
+            RECT r = di->rcItem;
+            r.right -= 4;
+            r.left += 2;
+            int mode = SetBkMode(di->hDC, TRANSPARENT);
+            COLORREF old = SetTextColor(di->hDC, GetSysColor(COLOR_BTNTEXT));
+            DrawTextA(di->hDC, g_timeText, -1, &r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            SetTextColor(di->hDC, old);
+            SetBkMode(di->hDC, mode);
+            return TRUE;
+        }
+        break;
+    }
     case WM_NOTIFY: {
         NMHDR *nh = (NMHDR *)lp;
         if (nh->code == NM_CUSTOMDRAW && nh->hwndFrom == g_volume)
