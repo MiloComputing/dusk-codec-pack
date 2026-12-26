@@ -7,6 +7,7 @@
 #define IDD_ABOUT 132
 #define IDB_TOOLBAR 133      // MPC-HC buttons16.svg row 1 (tools/mpc_toolbar.py)
 #define IDB_TOOLBAR_DIS 134  // row 2, disabled
+#define IDB_LOGO 135         // tools/make_icons.py logo96.bmp
 #define IDC_GOTO_TIME 1001
 
 #define ID_FILE_OPENMEDIA 800

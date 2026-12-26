@@ -231,6 +231,8 @@ static void clear_menu(HMENU m)
 }
 
 static HMENU g_recentMenu, g_audioMenu, g_filterMenu;
+static HMENU g_popup;     // the right-click menu
+static HBITMAP g_logo;    // shown when no video is open
 
 static void build_recent_menu()
 {
@@ -427,6 +429,253 @@ static void update_checks()
 #define CTRL_H 28
 #define SEEK_H 22
 
+// ---- MPC-HC's classic look: seek bar, volume wedge, status bar ----
+// Translated from MPC-HC's PlayerSeekBar.cpp and VolumeCtrl.cpp (classic,
+// non-themed drawing paths), GPL v3.
+
+static void fill_solid(HDC dc, int x, int y, int cx, int cy, COLORREF c)
+{
+    RECT r = {x, y, x + cx, y + cy};
+    SetBkColor(dc, c);
+    ExtTextOutA(dc, 0, 0, ETO_OPAQUE, &r, NULL, 0, NULL); // MFC's FillSolidRect
+}
+
+static void fill_rect(HDC dc, const RECT &r, COLORREF c)
+{
+    fill_solid(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, c);
+}
+
+// MFC's CDC::Draw3dRect
+static void draw3d(HDC dc, const RECT &r, COLORREF tl, COLORREF br)
+{
+    int x = r.left, y = r.top, cx = r.right - r.left, cy = r.bottom - r.top;
+    fill_solid(dc, x, y, cx - 1, 1, tl);
+    fill_solid(dc, x, y, 1, cy - 1, tl);
+    fill_solid(dc, x + cx - 1, y, 1, cy, br);
+    fill_solid(dc, x, y + cy - 1, cx, 1, br);
+}
+
+static void deflate(RECT &r, int l, int t, int rr, int b)
+{
+    r.left += l;
+    r.top += t;
+    r.right -= rr;
+    r.bottom -= b;
+}
+
+// The seek bar: a sunken white channel and MPC-HC's raised thumb with a
+// window onto the channel. It answers TBM_SETPOS/TBM_GETPOS/TBM_SETRANGEMAX
+// and sends WM_HSCROLL (TB_THUMBTRACK while dragging, TB_ENDTRACK on
+// release) like a trackbar, so the rest of the player treats it as one.
+#define SEEK_DRAGGER_OVERLAP 5
+struct SeekBar
+{
+    LONG pos, max;
+    BOOL drag;
+};
+static SeekBar g_sb = {0, 1000, FALSE};
+
+static RECT seek_channel(HWND hwnd)
+{
+    RECT r;
+    GetClientRect(hwnd, &r);
+    r.top += 1;
+    r.bottom += 2; // ADD_TO_BOTTOM_WITHOUT_CONTROLBAR when the controls follow
+    deflate(r, 8, 8, 8, 8);
+    if (r.bottom <= r.top)
+        r.bottom = r.top + 1;
+    return r;
+}
+
+static RECT seek_thumb(HWND hwnd)
+{
+    RECT ch = seek_channel(hwnd);
+    int w = ch.right - ch.left;
+    int x = ch.left + (g_sb.max > 0 ? MulDiv(g_sb.pos, w, g_sb.max) : 0);
+    int sy = SEEK_DRAGGER_OVERLAP, sx = (ch.bottom - ch.top) / 2 + sy;
+    RECT r = {x + 1 - sx, ch.top - sy, x + sx, ch.bottom + sy};
+    return r;
+}
+
+static void seek_paint(HWND hwnd, HDC hdc)
+{
+    COLORREF white = GetSysColor(COLOR_WINDOW), shadow = GetSysColor(COLOR_3DSHADOW),
+             light = GetSysColor(COLOR_3DHILIGHT), bkg = GetSysColor(COLOR_BTNFACE);
+    BOOL enabled = IsWindowEnabled(hwnd);
+    RECT client;
+    GetClientRect(hwnd, &client);
+    // draw into a bitmap first: no flicker while playing
+    HDC dc = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, client.right, client.bottom);
+    HGDIOBJ old = SelectObject(dc, bmp);
+    fill_rect(dc, client, bkg);
+    // channel
+    RECT ch = seek_channel(hwnd);
+    fill_rect(dc, ch, enabled ? white : bkg);
+    RECT f = ch;
+    deflate(f, -1, -1, -1, -1);
+    draw3d(dc, f, shadow, light);
+    // thumb
+    RECT r = seek_thumb(hwnd), ri = r;
+    deflate(ri, 3, enabled ? 5 : 4, 3, enabled ? 5 : 4); // GetInnerThumbRect
+    // enabled: the window is white, one row taller than ri, with black
+    // centre marks; disabled: the channel shows through ri
+    RECT win = ri;
+    if (enabled)
+        deflate(win, 0, -1, 0, -1);
+    int saved = SaveDC(dc);
+    ExcludeClipRect(dc, win.left, win.top, win.right, win.bottom);
+    RECT t = r;
+    draw3d(dc, t, light, RGB(0, 0, 0));
+    deflate(t, 0, 0, 1, 1);
+    draw3d(dc, t, light, shadow);
+    deflate(t, 1, 1, 1, 1);
+    fill_rect(dc, t, bkg);
+    RECT fw = win;
+    deflate(fw, -1, -1, -1, -1);
+    draw3d(dc, fw, shadow, bkg); // sunken frame around the window
+    RestoreDC(dc, saved);
+    if (enabled)
+    {
+        fill_rect(dc, win, white);
+        int cx = (win.left + win.right) / 2;
+        SetPixel(dc, cx, win.top, RGB(0, 0, 0));
+        SetPixel(dc, cx, win.bottom - 1, RGB(0, 0, 0));
+    }
+    BitBlt(hdc, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+}
+
+static LONG seek_pos_from_x(HWND hwnd, int x)
+{
+    RECT ch = seek_channel(hwnd);
+    int w = ch.right - ch.left;
+    if (w <= 0)
+        return 0;
+    LONG p = MulDiv(x - ch.left, g_sb.max, w);
+    return p < 0 ? 0 : p > g_sb.max ? g_sb.max : p;
+}
+
+static LRESULT CALLBACK seek_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        seek_paint(hwnd, hdc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_ENABLE:
+    case WM_SIZE:
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case TBM_SETPOS:
+        if (!g_sb.drag && g_sb.pos != (LONG)lp)
+        {
+            g_sb.pos = (LONG)lp;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    case TBM_GETPOS:
+        return g_sb.pos;
+    case TBM_SETRANGE:
+        g_sb.max = HIWORD(lp) > 0 ? HIWORD(lp) : 1;
+        return 0;
+    case TBM_SETRANGEMAX:
+        g_sb.max = lp > 0 ? (LONG)lp : 1;
+        return 0;
+    case WM_LBUTTONDOWN:
+        if (!IsWindowEnabled(hwnd))
+            return 0;
+        SetCapture(hwnd);
+        g_sb.drag = TRUE;
+        // fall through: a click jumps to the point, as in MPC-HC
+    case WM_MOUSEMOVE:
+        if (g_sb.drag)
+        {
+            g_sb.pos = seek_pos_from_x(hwnd, (short)LOWORD(lp));
+            InvalidateRect(hwnd, NULL, FALSE);
+            SendMessageA(GetParent(hwnd), WM_HSCROLL, MAKEWPARAM(TB_THUMBTRACK, g_sb.pos), (LPARAM)hwnd);
+        }
+        return 0;
+    case WM_LBUTTONUP:
+    case WM_CAPTURECHANGED:
+        if (g_sb.drag)
+        {
+            g_sb.drag = FALSE;
+            if (GetCapture() == hwnd)
+                ReleaseCapture();
+            SendMessageA(GetParent(hwnd), WM_HSCROLL, MAKEWPARAM(TB_ENDTRACK, 0), (LPARAM)hwnd);
+        }
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+// Volume: Windows' trackbar, drawn as MPC-HC's wedge with a raised thumb.
+static LRESULT volume_customdraw(NMCUSTOMDRAW *cd)
+{
+    switch (cd->dwDrawStage)
+    {
+    case CDDS_PREPAINT:
+        return CDRF_NOTIFYITEMDRAW;
+    case CDDS_ITEMPREPAINT:
+        if (cd->dwItemSpec == TBCD_CHANNEL)
+        {
+            RECT ch, th;
+            SendMessageA(g_volume, TBM_GETCHANNELRECT, 0, (LPARAM)&ch);
+            SendMessageA(g_volume, TBM_GETTHUMBRECT, 0, (LPARAM)&th);
+            RECT r = {ch.left, th.top + 2, ch.right - 2, th.bottom - 2};
+            HPEN shadow = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DSHADOW));
+            HPEN light = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DHILIGHT));
+            HGDIOBJ old = SelectObject(cd->hdc, light);
+            MoveToEx(cd->hdc, r.right, r.top, NULL);
+            LineTo(cd->hdc, r.right, r.bottom);
+            LineTo(cd->hdc, r.left, r.bottom);
+            SelectObject(cd->hdc, shadow);
+            LineTo(cd->hdc, r.right, r.top);
+            SelectObject(cd->hdc, old);
+            DeleteObject(shadow);
+            DeleteObject(light);
+            return CDRF_SKIPDEFAULT;
+        }
+        if (cd->dwItemSpec == TBCD_THUMB)
+        {
+            RECT r = cd->rc;
+            r.bottom--;
+            r.right--;
+            COLORREF bkg = GetSysColor(COLOR_BTNFACE);
+            draw3d(cd->hdc, r, GetSysColor(COLOR_3DHILIGHT), RGB(0, 0, 0));
+            deflate(r, 0, 0, 1, 1);
+            draw3d(cd->hdc, r, GetSysColor(COLOR_3DHILIGHT), GetSysColor(COLOR_3DSHADOW));
+            deflate(r, 1, 1, 1, 1);
+            fill_rect(cd->hdc, r, bkg);
+            SetPixel(cd->hdc, r.left + 7, r.top - 1, bkg);
+            return CDRF_SKIPDEFAULT;
+        }
+        return CDRF_DODEFAULT;
+    }
+    return CDRF_DODEFAULT;
+}
+
+// status bar: state on the left, time on the right (MPC-HC's layout)
+static void set_status(const char *text)
+{
+    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)text);
+}
+
+static void set_status_time(const char *text)
+{
+    std::string t = std::string("\t\t") + text; // two tabs: right-aligned
+    SendMessageA(g_status, SB_SETTEXTA, 1, (LPARAM)t.c_str());
+}
+
 // ---- toolbar (MPC-HC's buttons and default layout) ----
 // image index in MPC-HC's buttons16.svg (see its PlayerToolBar.cpp)
 enum { IMG_PLAY = 0, IMG_PAUSE = 1, IMG_STOP = 2, IMG_PREV = 3, IMG_NEXT = 4, IMG_DECRATE = 7, IMG_INCRATE = 8,
@@ -513,6 +762,8 @@ static void update_toolbar_enabled(BOOL media, BOOL video, BOOL seekable)
     SendMessageA(g_toolbar, TB_ENABLEBUTTON, ID_PLAY_FRAMESTEP, MAKELONG(media && video, 0));
     SendMessageA(g_toolbar, TB_ENABLEBUTTON, ID_NAVIGATE_SKIPBACK, MAKELONG(seekable, 0));
     SendMessageA(g_toolbar, TB_ENABLEBUTTON, ID_NAVIGATE_SKIPFORWARD, MAKELONG(seekable, 0));
+    if (g_seek)
+        EnableWindow(g_seek, media);
 }
 
 static void update_mute_button()
@@ -531,6 +782,8 @@ static void layout()
     if (status)
     {
         SendMessageA(g_status, WM_SIZE, 0, 0);
+        int parts[2] = {w - 150 > 60 ? w - 150 : 60, -1};
+        SendMessageA(g_status, SB_SETPARTS, 2, (LPARAM)parts);
         RECT sr;
         GetWindowRect(g_status, &sr);
         y -= sr.bottom - sr.top;
@@ -667,7 +920,7 @@ static void apply_volume()
 // the worker is busy.
 #define WM_DUSK_RATEDONE (WM_APP + 7)  // wParam = HRESULT, lParam = rate * 1000
 #define WM_DUSK_GRAPHIDLE (WM_APP + 8) // the worker has done everything queued
-enum GraphOp { G_RUN, G_PAUSE, G_SEEK, G_RATE, G_STEP, G_QUIT };
+enum GraphOp { G_RUN, G_PAUSE, G_SEEK, G_RATE, G_STEP, G_CLOSE, G_QUIT };
 struct GraphCmd
 {
     GraphOp op;
@@ -675,6 +928,7 @@ struct GraphCmd
     double rate;
 };
 static CRITICAL_SECTION g_qlock;
+static CRITICAL_SECTION g_pollLock; // held by the worker while it polls
 static std::vector<GraphCmd> g_queue;
 static HANDLE g_qevent, g_worker;
 static volatile LONG g_busy;        // queue not empty or a command running
@@ -682,18 +936,36 @@ static std::string g_busyLabel;     // status while busy
 static int g_target;                // 0 stopped (paused at 0:00), 1 playing, 2 paused
 static double g_rateWanted = 1.0;
 static LONGLONG g_lastPos;          // last position read, or the last seek target
+// The worker also reads the graph's position and state four times a second
+// and leaves them here; the window never calls the graph for them. (In run
+// 20 such a call from the window's thread blocked for up to 28 s near the
+// end of a file, holding up every key.)
+static LONGLONG g_pollPos;
+static OAFilterState g_pollState = State_Stopped;
+static BOOL g_pollValid;
+static GraphOp g_lastOp = G_QUIT;   // worker only: the previous command
 
 // Bring the graph's position to the picture's if they are more than half a
 // second apart (the clock ran ahead of a picture that couldn't keep up, or
 // behind it with slow sound). Called while paused.
-static void sync_to_picture()
+static void graph_poll()
 {
-    LONGLONG pic, fgm = 0;
-    if (!g_renderer || !g_renderer->PicturePos(&pic))
+    EnterCriticalSection(&g_pollLock);
+    if (!g_control || !g_seeking)
+    {
+        LeaveCriticalSection(&g_pollLock);
         return;
-    g_seeking->GetCurrentPosition(&fgm);
-    if (pic - fgm > 5000000 || fgm - pic > 5000000)
-        g_seeking->SetPositions(&pic, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
+    }
+    LONGLONG pos = 0;
+    OAFilterState st = State_Stopped;
+    g_seeking->GetCurrentPosition(&pos);
+    g_control->GetState(0, &st);
+    LeaveCriticalSection(&g_pollLock);
+    EnterCriticalSection(&g_qlock);
+    g_pollPos = pos;
+    g_pollState = st;
+    g_pollValid = TRUE;
+    LeaveCriticalSection(&g_qlock);
 }
 
 static void graph_exec(const GraphCmd &c)
@@ -703,16 +975,22 @@ static void graph_exec(const GraphCmd &c)
         return;
     switch (c.op)
     {
-    case G_RUN:
+    case G_RUN: {
+        // Resume from the frame on screen. On a slow machine the splitter can
+        // have delivered everything up to the end while the pause was taking
+        // effect, so without a seek there is nothing left to play (run 20).
         g_control->GetState(0, &st);
-        if (st == State_Paused)
-            sync_to_picture(); // resume where the picture is, not where the clock got to
+        LONGLONG pic;
+        if (st == State_Paused && g_lastOp != G_SEEK && g_renderer && g_renderer->PicturePos(&pic))
+            g_seeking->SetPositions(&pic, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
         g_control->Run();
         break;
+    }
     case G_PAUSE:
         g_control->Pause();
-        g_control->GetState(30000, &st);
-        sync_to_picture(); // keep the picture that was on screen
+        break;
+    case G_CLOSE:
+        g_control->Stop();
         break;
     case G_SEEK: {
         LONGLONG t = c.t;
@@ -759,7 +1037,11 @@ static DWORD WINAPI graph_worker(LPVOID)
     CoInitialize(NULL);
     for (;;)
     {
-        WaitForSingleObject(g_qevent, INFINITE);
+        if (WaitForSingleObject(g_qevent, 250) == WAIT_TIMEOUT)
+        {
+            graph_poll();
+            continue;
+        }
         for (;;)
         {
             EnterCriticalSection(&g_qlock);
@@ -779,6 +1061,8 @@ static DWORD WINAPI graph_worker(LPVOID)
                 return 0;
             }
             graph_exec(c);
+            g_lastOp = c.op;
+            graph_poll();
         }
     }
 }
@@ -787,6 +1071,12 @@ static void graph_post(GraphOp op, LONGLONG t = 0, double rate = 1.0, const char
 {
     if (!g_control && op != G_QUIT)
         return;
+    if (op == G_SEEK || op == G_CLOSE)
+    {
+        EnterCriticalSection(&g_qlock);
+        g_pollValid = FALSE; // old position until the worker reads the new one
+        LeaveCriticalSection(&g_qlock);
+    }
     GraphCmd c = {op, t, rate};
     EnterCriticalSection(&g_qlock);
     // a newer seek or speed replaces one still waiting at the end
@@ -831,6 +1121,7 @@ static BOOL graph_wait_idle(DWORD ms = INFINITE)
 static void graph_start()
 {
     InitializeCriticalSection(&g_qlock);
+    InitializeCriticalSection(&g_pollLock);
     g_qevent = CreateEventA(NULL, FALSE, FALSE, NULL);
     DWORD id;
     g_worker = CreateThread(NULL, 0, graph_worker, NULL, 0, &id);
@@ -875,16 +1166,38 @@ static void close_media()
     KillTimer(g_main, TIMER_UI);
     if (g_openThread)
         wait_open_thread();
+    if (g_control)
+        graph_post(G_CLOSE, 0, 1.0, "Closing...");
     if (!graph_wait_idle(g_closing ? 60000 : INFINITE))
         ExitProcess(0); // exiting, and the graph is stuck in a call: don't hang around invisible
+    // the worker polls only while g_control is set: stop that before releasing,
+    // waiting (answering messages) for a poll that is under way
+    DWORD t0 = GetTickCount();
+    while (!TryEnterCriticalSection(&g_pollLock))
+    {
+        if (g_closing && GetTickCount() - t0 > 60000)
+            ExitProcess(0);
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+        MSG m;
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&m);
+            DispatchMessageA(&m);
+        }
+    }
+    IMediaControl *mc = g_control;
+    g_control = NULL;
+    LeaveCriticalSection(&g_pollLock);
+    EnterCriticalSection(&g_qlock);
+    g_pollValid = FALSE;
+    LeaveCriticalSection(&g_qlock);
     g_rateWanted = 1.0;
     g_target = 0;
     g_opening.clear();
     g_videoEOS = g_ended = FALSE;
     if (g_renderer)
         g_renderer->CancelStep();
-    if (g_control)
-        g_control->Stop();
+    g_control = mc;
     if (g_events)
     {
         g_events->SetNotifyWindow(0, 0, 0);
@@ -902,7 +1215,8 @@ static void close_media()
     set_play_state(0);
     g_rate = 1.0;
     update_toolbar_enabled(FALSE, FALSE, FALSE);
-    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM) "Closed");
+    set_status("Closed");
+    set_status_time("");
     InvalidateRect(g_video, NULL, TRUE);
     set_title();
     build_audio_menu();
@@ -938,7 +1252,7 @@ static void play()
     g_startPos = -1; // read when the worker is idle again
     g_startTick = GetTickCount();
     g_target = 1;
-    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM) "Starting...");
+    set_status("Starting...");
     graph_post(G_RUN, 0, 1.0, "Starting...");
     set_play_state(1);
     apply_ontop(TRUE);
@@ -976,7 +1290,7 @@ static void finish_open(HRESULT hr);
 static BOOL open_media(const std::string &path)
 {
     close_media();
-    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM) "Opening...");
+    set_status("Opening...");
     HRESULT hr = CoCreateInstance(CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER, IID_IGraphBuilder, (void **)&g_graph);
     if (SUCCEEDED(hr))
     {
@@ -1070,9 +1384,7 @@ static void seek_to(LONGLONG t)
 
 static void seek_by(LONGLONG delta)
 {
-    // from the last known position, so quick presses add up
-    if (g_seeking && !graph_busy())
-        g_seeking->GetCurrentPosition(&g_lastPos);
+    // from the last known position (or seek target), so quick presses add up
     seek_to(g_lastPos + delta);
 }
 
@@ -1102,7 +1414,7 @@ static void set_rate(double r)
     _snprintf(label, sizeof label, "Changing speed to x%g...", r);
     label[sizeof label - 1] = 0;
     graph_post(G_RATE, 0, r, label);
-    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)label);
+    set_status(label);
 }
 
 static void rate_done(HRESULT hr, double r)
@@ -1115,7 +1427,7 @@ static void rate_done(HRESULT hr, double r)
         char m[64];
         _snprintf(m, sizeof m, "Speed x%g is not supported for this file", r);
         m[sizeof m - 1] = 0;
-        SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)m);
+        set_status(m);
     }
     if (g_target == 1)
     {
@@ -1175,11 +1487,18 @@ static void update_ui()
         else
             _snprintf(busy, sizeof busy, "%s", g_busyLabel.c_str());
         busy[sizeof busy - 1] = 0;
-        SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)busy);
+        set_status(busy);
         return;
     }
-    if (g_seeking)
-        g_seeking->GetCurrentPosition(&cur);
+    OAFilterState s = State_Stopped;
+    BOOL valid;
+    EnterCriticalSection(&g_qlock);
+    cur = g_pollPos;
+    s = g_pollState;
+    valid = g_pollValid;
+    LeaveCriticalSection(&g_qlock);
+    if (!valid)
+        return;
     LONGLONG clock = cur, pic;
     // show where the picture is: on a slow machine the graph's clock follows
     // the sound and can be seconds away from the picture
@@ -1194,13 +1513,12 @@ static void update_ui()
     // The picture has ended: if Windows' end-of-file notice is held up by
     // the sound renderer, end anyway once the clock reaches the end, or
     // after two seconds.
-    OAFilterState s = State_Stopped;
-    if (g_control)
-        g_control->GetState(0, &s);
+    // The video stream has ended: finish once no frame has been drawn for
+    // 2 s (the last late frames may still be on their way), or when the
+    // picture is at the end.
     if (g_videoEOS && !g_ended)
     {
-        // at another speed, wait for the clock: the renderers' timing differs
-        if ((g_rate == 1.0 && ++g_eosTicks >= 8) || picAtEnd || clockAtEnd)
+        if (picAtEnd || !g_renderer || GetTickCount() - g_renderer->LastFrameTick() > 2000)
             end_of_file();
     }
     // The clock has reached the end but no renderer has finished: on a slow
@@ -1225,11 +1543,14 @@ static void update_ui()
     const char *st = g_ended ? "Finished" : g_stoppedUI ? "Stopped" : g_starting ? "Starting..."
                      : s == State_Running ? "Playing" : s == State_Paused ? "Paused" : "Stopped";
     if (g_rate != 1.0)
-        _snprintf(line, sizeof line, "%s    %s / %s    x%g", st, a, b, g_rate);
+        _snprintf(line, sizeof line, "%s    x%g", st, g_rate);
     else
-        _snprintf(line, sizeof line, "%s    %s / %s", st, a, b);
+        _snprintf(line, sizeof line, "%s", st);
     line[sizeof line - 1] = 0;
-    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)line);
+    set_status(line);
+    _snprintf(line, sizeof line, "%s / %s", a, b);
+    line[sizeof line - 1] = 0;
+    set_status_time(line);
 }
 
 // Next/previous media file in the same folder, by name.
@@ -1498,6 +1819,25 @@ static LRESULT CALLBACK video_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             RECT rc;
             GetClientRect(hwnd, &rc);
             FillRect(hdc, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            // the logo on black, as MPC-HC shows its own when no video is open
+            if (g_logo)
+            {
+                int s = 96, cw = rc.right - rc.left, chh = rc.bottom - rc.top;
+                if (cw < s + 8 || chh < s + 40)
+                    s = std::max(0, std::min(cw - 8, chh - 40));
+                if (s > 0)
+                {
+                    HDC mdc = CreateCompatibleDC(hdc);
+                    HGDIOBJ old = SelectObject(mdc, g_logo);
+                    int x = (cw - s) / 2, y = (chh - s) / 2 - 12;
+                    SetStretchBltMode(hdc, COLORONCOLOR);
+                    StretchBlt(hdc, x, y, s, s, mdc, 0, 0, 96, 96, SRCCOPY);
+                    SelectObject(mdc, old);
+                    DeleteDC(mdc);
+                    rc.top = y + s + 4;
+                    rc.bottom = rc.top + 20;
+                }
+            }
             std::string shown = !g_opening.empty() ? "Opening " + g_opening + "..." : g_file;
             if (!shown.empty())
             {
@@ -1507,7 +1847,9 @@ static LRESULT CALLBACK video_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                                        : std::string(base ? base + 1 : full);
                 SetBkMode(hdc, TRANSPARENT);
                 SetTextColor(hdc, RGB(160, 160, 160));
-                DrawTextA(hdc, label.c_str(), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                HGDIOBJ of = SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
+                DrawTextA(hdc, label.c_str(), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                SelectObject(hdc, of);
             }
         }
         EndPaint(hwnd, &ps);
@@ -1519,10 +1861,11 @@ static LRESULT CALLBACK video_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         set_fullscreen(!g_fullscreen);
         return 0;
     case WM_RBUTTONUP: {
-        // the Play menu as a context menu (filters, audio tracks, volume)
+        // MPC-HC's right-click menu (IDR_POPUP)
         POINT pt = {(short)LOWORD(lp), (short)HIWORD(lp)};
         ClientToScreen(hwnd, &pt);
-        TrackPopupMenu(GetSubMenu(g_menu, 2), TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_main, NULL);
+        CheckMenuItem(g_popup, ID_PLAY_REPEAT_ONEFILE, g_repeat ? MF_CHECKED : MF_UNCHECKED);
+        TrackPopupMenu(g_popup, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_main, NULL);
         return 0;
     }
     }
@@ -1537,10 +1880,10 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_main = hwnd;
         g_video = CreateWindowExA(0, "DuskVideo", "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 0, 0, hwnd, NULL,
                                   g_inst, NULL);
-        g_seek = CreateWindowExA(0, TRACKBAR_CLASSA, "", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS, 0, 0, 0, 0,
+        g_seek = CreateWindowExA(0, "DuskSeekBar", "", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
                                  hwnd, (HMENU)IDC_SEEK, g_inst, NULL);
         create_toolbars(hwnd);
-        g_volume = CreateWindowExA(0, TRACKBAR_CLASSA, "", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS, 0, 0, 0, 0,
+        g_volume = CreateWindowExA(0, TRACKBAR_CLASSA, "", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS | TBS_TOOLTIPS, 0, 0, 0, 0,
                                    hwnd, (HMENU)IDC_VOLUME, g_inst, NULL);
         g_status = CreateWindowExA(0, STATUSCLASSNAMEA, "", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, hwnd,
                                    (HMENU)IDC_STATUSBAR, g_inst, NULL);
@@ -1551,7 +1894,7 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageA(g_volume, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
         SendMessageA(g_volume, TBM_SETPOS, TRUE, g_volumePct);
         SendMessageA(g_seek, TBM_SETRANGE, TRUE, MAKELPARAM(0, 1000));
-        SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM) "Ready");
+        set_status("Ready");
         DragAcceptFiles(hwnd, TRUE);
         return 0;
     }
@@ -1564,6 +1907,8 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_NOTIFY: {
         NMHDR *nh = (NMHDR *)lp;
+        if (nh->code == NM_CUSTOMDRAW && nh->hwndFrom == g_volume)
+            return volume_customdraw((NMCUSTOMDRAW *)lp);
         if (nh->code == TTN_NEEDTEXTA)
         {
             TOOLTIPTEXTA *tt = (TOOLTIPTEXTA *)lp;
@@ -1591,7 +1936,15 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             int code = LOWORD(wp);
             if (code == TB_THUMBTRACK)
+            {
                 g_seekDragging = TRUE;
+                char a[32], b[32], line[80];
+                format_time(g_duration * SendMessageA(g_seek, TBM_GETPOS, 0, 0) / 1000, a, sizeof a);
+                format_time(g_duration, b, sizeof b);
+                _snprintf(line, sizeof line, "%s / %s", a, b);
+                line[sizeof line - 1] = 0;
+                set_status_time(line);
+            }
             if (code == TB_ENDTRACK || code == TB_THUMBPOSITION || code == TB_PAGEUP || code == TB_PAGEDOWN)
             {
                 g_seekDragging = FALSE;
@@ -1755,6 +2108,11 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     wc.lpszClassName = "DuskVideo";
     RegisterClassA(&wc);
     wc.style = 0;
+    wc.lpfnWndProc = seek_proc;
+    wc.hbrBackground = NULL;
+    wc.lpszClassName = "DuskSeekBar";
+    RegisterClassA(&wc);
+    wc.style = 0;
     wc.lpfnWndProc = main_proc;
     wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(IDI_APP));
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
@@ -1765,6 +2123,45 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     g_recentMenu = find_submenu(g_menu, ID_RECENT_FILES);
     g_audioMenu = find_submenu(g_menu, ID_AUDIOS);
     g_filterMenu = find_submenu(g_menu, ID_FILTERS);
+    g_logo = (HBITMAP)LoadImageA(hi, MAKEINTRESOURCEA(IDB_LOGO), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    // MPC-HC's right-click menu, in its order, with the items Dusk Player has.
+    // Its submenus are the main menu's own, so checks and lists stay in step.
+    {
+        HMENU file = GetSubMenu(g_menu, 0), view = GetSubMenu(g_menu, 1), nav = GetSubMenu(g_menu, 3);
+        HMENU zoom = find_submenu(view, ID_VIEW_ZOOM_50), frame = find_submenu(view, ID_VIEW_VF_STRETCH);
+        HMENU volume = find_submenu(g_menu, ID_VOLUME_UP);
+        HMENU repeat = CreatePopupMenu(), rate = CreatePopupMenu();
+        AppendMenuA(repeat, MF_STRING, ID_PLAY_REPEAT_ONEFILE, "Repeat &File");
+        AppendMenuA(rate, MF_STRING, ID_PLAY_DECRATE, "&Decrease Rate\tCtrl+Down");
+        AppendMenuA(rate, MF_STRING, ID_PLAY_INCRATE, "&Increase Rate\tCtrl+Up");
+        AppendMenuA(rate, MF_STRING, ID_PLAY_RESETRATE, "R&eset Rate\tCtrl+R");
+        g_popup = CreatePopupMenu();
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)file, "&File");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_STRING, ID_PLAY_PLAYPAUSE, "&Play/Pause\tSpace");
+        AppendMenuA(g_popup, MF_STRING, ID_PLAY_STOP, "&Stop\t.");
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)repeat, "&Repeat");
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)rate, "&Playback Rate");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_STRING, ID_VIEW_FULLSCREEN, "F&ull Screen\tAlt+Enter");
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)zoom, "&Zoom");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)frame, "Video &Frame");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)nav, "&Navigate");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)g_filterMenu, "&Filters");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)g_audioMenu, "&Audio Track");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)volume, "&Volume");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_POPUP, (UINT_PTR)view, "&View");
+        AppendMenuA(g_popup, MF_STRING, ID_FILE_PROPERTIES, "P&roperties\tShift+F10");
+        AppendMenuA(g_popup, MF_STRING, ID_VIEW_OPTIONS, "&Options...\tO");
+        AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(g_popup, MF_STRING, ID_FILE_EXIT, "E&xit\tAlt+X");
+    }
     CreateWindowExA(WS_EX_ACCEPTFILES, "DuskPlayer", APPNAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, g_winX,
                     g_winY, 480, 400, NULL, g_menu, hi, NULL);
     build_recent_menu();

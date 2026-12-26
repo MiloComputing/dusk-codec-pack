@@ -194,6 +194,13 @@ def main():
         write_ico(os.path.join(out, name + '.ico'), imgs)
         render(kind, 32).save(os.path.join(out, name + '.preview.png'))
         print('wrote', name + '.ico')
+    # Dusk Player's idle picture (shown on black when no video is open, as
+    # MPC-HC shows its logo): the motif at 96 px, as a 24-bit BMP on black
+    logo = base(96).resize((96, 96), Image.LANCZOS)
+    bg = Image.new('RGB', (96, 96), (0, 0, 0))
+    bg.paste(logo, (0, 0), logo)
+    bg.save(os.path.join(out, 'logo96.bmp'))
+    print('wrote logo96.bmp')
 
 
 if __name__ == '__main__':

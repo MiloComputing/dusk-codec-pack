@@ -11,6 +11,9 @@ IDI_APP ICON "dplayer.ico"
 IDB_TOOLBAR BITMAP "toolbar.bmp"
 IDB_TOOLBAR_DIS BITMAP "toolbar_dis.bmp"
 
+// shown on black when no video is open (tools/make_icons.py)
+IDB_LOGO BITMAP "logo96.bmp"
+
 IDR_MAINFRAME MENU
 BEGIN
     POPUP "&File"
