@@ -33,6 +33,7 @@ class CDuskRenderer : public CBaseVideoRenderer
     // seek. On a slow machine this can differ a lot from the graph's clock
     // position, which follows the sound renderer.
     BOOL PicturePos(LONGLONG *pos);
+    LONG Flushes() { return m_flushes; } // seeks seen so far
     void BeginStep();
     void CancelStep();
 
@@ -57,6 +58,7 @@ class CDuskRenderer : public CBaseVideoRenderer
     BOOL m_haveFrame;
     volatile DWORD m_lastFrameTick;
     LONGLONG m_mediaPos;
+    volatile LONG m_flushes;
     BOOL m_posValid;
     BOOL m_stepping;
     BOOL m_skipFirst; // after a step: don't show the sample that arrives once paused

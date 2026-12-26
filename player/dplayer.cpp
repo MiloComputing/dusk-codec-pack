@@ -55,6 +55,7 @@ static int g_onTop;      // 0 default, 1 always, 2 while playing
 static int g_frameMode;  // 0 from inside (DAR), 1 stretch
 static int g_aspect;     // 0 DAR, 1 4:3, 2 16:9
 static BOOL g_repeat;
+static int g_zoomSel; // 0 auto fit, else percent: checked in View > Zoom, used for new files
 static BOOL g_multiInstance;  // MPC-HC's default: one player for every file
 static int g_winX = CW_USEDEFAULT, g_winY = CW_USEDEFAULT;
 
@@ -136,6 +137,9 @@ static void load_settings()
     g_showStatus = reg_dword(k, "ShowStatus", 1);
     g_onTop = (int)reg_dword(k, "OnTop", 0) % 3;
     g_multiInstance = reg_dword(k, "MultipleInstances", 0);
+    g_zoomSel = (int)reg_dword(k, "Zoom", 0);
+    if (g_zoomSel != 50 && g_zoomSel != 100 && g_zoomSel != 200)
+        g_zoomSel = 0;
     {
         int x = (int)reg_dword(k, "WindowX", 0x80000000), y = (int)reg_dword(k, "WindowY", 0x80000000);
         // only if the saved corner is on the current screen
@@ -170,6 +174,7 @@ static void save_settings()
     v = g_showStatus; RegSetValueExA(k, "ShowStatus", 0, REG_DWORD, (BYTE *)&v, sizeof v);
     v = g_onTop; RegSetValueExA(k, "OnTop", 0, REG_DWORD, (BYTE *)&v, sizeof v);
     v = g_multiInstance; RegSetValueExA(k, "MultipleInstances", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    v = g_zoomSel; RegSetValueExA(k, "Zoom", 0, REG_DWORD, (BYTE *)&v, sizeof v);
     if (g_main && !g_fullscreen)
     {
         WINDOWPLACEMENT wp;
@@ -423,6 +428,10 @@ static void update_checks()
     CheckMenuItem(g_menu, ID_ASPECTRATIO_16_9, g_aspect == 2 ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_PLAY_REPEAT_ONEFILE, g_repeat ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_VOLUME_MUTE, g_muted ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(g_menu, ID_VIEW_ZOOM_50, g_zoomSel == 50 ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(g_menu, ID_VIEW_ZOOM_100, g_zoomSel == 100 ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(g_menu, ID_VIEW_ZOOM_200, g_zoomSel == 200 ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(g_menu, ID_VIEW_ZOOM_AUTOFIT, g_zoomSel == 0 ? MF_CHECKED : MF_UNCHECKED);
 }
 
 // ---- layout ----
@@ -782,7 +791,20 @@ static void layout()
     if (status)
     {
         SendMessageA(g_status, WM_SIZE, 0, 0);
-        int parts[2] = {w - 150 > 60 ? w - 150 : 60, -1};
+        // time part: wide enough for "00:00:00 / 00:00:00" plus the size grip
+        // (at 150 px the duration was cut to "00:00" in run 21)
+        int tw = 160;
+        HDC sdc = GetDC(g_status);
+        if (sdc)
+        {
+            HGDIOBJ of = SelectObject(sdc, (HFONT)SendMessageA(g_status, WM_GETFONT, 0, 0));
+            SIZE sz;
+            if (GetTextExtentPoint32A(sdc, "00:00:00 / 00:00:00  x0.25", 26, &sz))
+                tw = sz.cx + 36;
+            SelectObject(sdc, of);
+            ReleaseDC(g_status, sdc);
+        }
+        int parts[2] = {w - tw > 60 ? w - tw : 60, -1};
         SendMessageA(g_status, SB_SETPARTS, 2, (LPARAM)parts);
         RECT sr;
         GetWindowRect(g_status, &sr);
@@ -809,8 +831,12 @@ static void layout()
 }
 
 // Size the window so the video area shows the picture at pct percent.
+static void update_checks();
+
 static void zoom(int pct)
 {
+    g_zoomSel = pct;
+    update_checks();
     if (!g_renderer || g_fullscreen || IsIconic(g_main))
         return;
     int w, h, arx, ary;
@@ -936,6 +962,9 @@ static std::string g_busyLabel;     // status while busy
 static int g_target;                // 0 stopped (paused at 0:00), 1 playing, 2 paused
 static double g_rateWanted = 1.0;
 static LONGLONG g_lastPos;          // last position read, or the last seek target
+static BOOL g_seekPending;          // "Seeking..." until a frame from the new place is drawn
+static LONG g_seekFlushBase;
+static DWORD g_seekTick;
 // The worker also reads the graph's position and state four times a second
 // and leaves them here; the window never calls the graph for them. (In run
 // 20 such a call from the window's thread blocked for up to 28 s near the
@@ -995,6 +1024,12 @@ static void graph_exec(const GraphCmd &c)
     case G_SEEK: {
         LONGLONG t = c.t;
         g_seeking->SetPositions(&t, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
+        // paused: wait until the frame at the new place is cued, so that a
+        // frame step queued behind the seek starts from it (run 21 ended one
+        // frame short when Ctrl+Right came during "Seeking...")
+        g_control->GetState(0, &st);
+        if (st == State_Paused)
+            g_control->GetState(30000, &st);
         break;
     }
     case G_RATE: {
@@ -1362,7 +1397,7 @@ static void finish_open(HRESULT hr)
     apply_volume();
     set_title();
     if (g_renderer && !IsZoomed(g_main) && !g_fullscreen)
-        zoom(0); // the video size is known once the renderer is connected
+        zoom(g_zoomSel); // the video size is known once the renderer is connected
     update_toolbar_enabled(TRUE, g_renderer != NULL, TRUE);
     play();
     SetTimer(g_main, TIMER_UI, 250, NULL);
@@ -1379,6 +1414,12 @@ static void seek_to(LONGLONG t)
     g_ended = g_videoEOS = FALSE;
     g_endTicks = g_eosTicks = 0;
     g_lastPos = t;
+    if (g_renderer)
+    {
+        g_seekPending = TRUE;
+        g_seekFlushBase = g_renderer->Flushes();
+        g_seekTick = GetTickCount();
+    }
     graph_post(G_SEEK, t, 1.0, "Seeking...");
 }
 
@@ -1536,11 +1577,15 @@ static void update_ui()
     // and a minute has passed)
     if (g_starting && ((g_startPos >= 0 && cur != g_startPos) || GetTickCount() - g_startTick > 60000))
         g_starting = FALSE;
+    LONGLONG dummy;
+    if (g_seekPending && (!g_renderer || (g_renderer->Flushes() != g_seekFlushBase && g_renderer->PicturePos(&dummy)) ||
+                          GetTickCount() - g_seekTick > 60000))
+        g_seekPending = FALSE;
     if (g_duration > 0 && !g_seekDragging)
         SendMessageA(g_seek, TBM_SETPOS, TRUE, (LPARAM)(cur * 1000 / g_duration));
     format_time(cur, a, sizeof a);
     format_time(g_duration, b, sizeof b);
-    const char *st = g_ended ? "Finished" : g_stoppedUI ? "Stopped" : g_starting ? "Starting..."
+    const char *st = g_ended ? "Finished" : g_seekPending ? "Seeking..." : g_stoppedUI ? "Stopped" : g_starting ? "Starting..."
                      : s == State_Running ? "Playing" : s == State_Paused ? "Paused" : "Stopped";
     if (g_rate != 1.0)
         _snprintf(line, sizeof line, "%s    x%g", st, g_rate);
