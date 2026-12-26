@@ -133,12 +133,68 @@ static std::string easy_text(MediaInfo &mi)
     return t;
 }
 
+// Stream icons come from Windows itself: the icons it shows for file types
+// that stand for each kind of stream, so they match the system's own look
+// (Windows Me's on Me, 98's on 98) instead of a newer Windows' artwork.
+enum { ICON_BLANK, ICON_VIDEO, ICON_AUDIO, ICON_TEXT, ICON_IMAGE, ICON_OTHER, ICON_FILE };
+static HIMAGELIST g_icons;
+
+static int add_shell_icon(const char *path, BOOL byType, int replace)
+{
+    SHFILEINFOA sfi;
+    ZeroMemory(&sfi, sizeof sfi);
+    UINT flags = SHGFI_ICON | SHGFI_SMALLICON | (byType ? SHGFI_USEFILEATTRIBUTES : 0);
+    if (!SHGetFileInfoA(path, FILE_ATTRIBUTE_NORMAL, &sfi, sizeof sfi, flags) || !sfi.hIcon)
+        return -1;
+    int n = ImageList_ReplaceIcon(g_icons, replace, sfi.hIcon);
+    DestroyIcon(sfi.hIcon);
+    return n;
+}
+
+static void make_icons()
+{
+    g_icons = ImageList_Create(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), ILC_COLORDDB | ILC_MASK, 8,
+                               2);
+    // 0: blank, for the field lines under each stream
+    int cx = GetSystemMetrics(SM_CXSMICON), cy = GetSystemMetrics(SM_CYSMICON);
+    HDC dc = GetDC(NULL);
+    HBITMAP color = CreateCompatibleBitmap(dc, cx, cy);
+    ReleaseDC(NULL, dc);
+    std::string ones((size_t)((cx + 15) / 16 * 2 * cy), (char)0xFF);
+    HBITMAP mask = CreateBitmap(cx, cy, 1, 1, ones.data());
+    ImageList_Add(g_icons, color, mask);
+    DeleteObject(color);
+    DeleteObject(mask);
+    // the types Windows has icons for out of the box, and Dusk never takes over
+    static const char *types[] = {"x.avi", "x.wav", "x.txt", "x.bmp", "x"};
+    for (int i = 0; i < 5; i++)
+        if (add_shell_icon(types[i], TRUE, -1) < 0)
+            add_shell_icon("x", TRUE, -1); // keep the indices in step
+    add_shell_icon("x", TRUE, -1);         // ICON_FILE, replaced by the file's own icon
+    TreeView_SetImageList(g_tree, g_icons, TVSIL_NORMAL);
+}
+
+static int stream_icon(stream_t kind)
+{
+    switch (kind)
+    {
+    case Stream_General: return ICON_FILE;
+    case Stream_Video: return ICON_VIDEO;
+    case Stream_Audio: return ICON_AUDIO;
+    case Stream_Text: return ICON_TEXT;
+    case Stream_Image: return ICON_IMAGE;
+    default: return ICON_OTHER;
+    }
+}
+
 // MediaInfo's "Tree" view: one node per stream, its fields beneath.
 static void fill_tree(MediaInfo &mi)
 {
     TreeView_DeleteAllItems(g_tree);
     static const stream_t kinds[] = {Stream_General, Stream_Video, Stream_Audio, Stream_Text,
                                      Stream_Other,   Stream_Image, Stream_Menu};
+    if (g_icons)
+        add_shell_icon(g_file, FALSE, ICON_FILE); // the file's own icon, as Explorer shows it
     for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++)
     {
         size_t count = mi.Count_Get(kinds[k]);
@@ -155,7 +211,8 @@ static void fill_tree(MediaInfo &mi)
             ZeroMemory(&ins, sizeof ins);
             ins.hParent = TVI_ROOT;
             ins.hInsertAfter = TVI_LAST;
-            ins.item.mask = TVIF_TEXT;
+            ins.item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+            ins.item.iImage = ins.item.iSelectedImage = stream_icon(kinds[k]);
             ins.item.pszText = (char *)name.c_str();
             HTREEITEM node = (HTREEITEM)SendMessageA(g_tree, TVM_INSERTITEMA, 0, (LPARAM)&ins);
             size_t params = mi.Count_Get(kinds[k], i);
@@ -172,6 +229,7 @@ static void fill_tree(MediaInfo &mi)
                     label = to_ansi(mi.Get(kinds[k], i, p, Info_Name));
                 std::string line = label + ": " + value;
                 ins.hParent = node;
+                ins.item.iImage = ins.item.iSelectedImage = ICON_BLANK;
                 ins.item.pszText = (char *)line.c_str();
                 SendMessageA(g_tree, TVM_INSERTITEMA, 0, (LPARAM)&ins);
             }
@@ -309,6 +367,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_tree = CreateWindowExA(WS_EX_CLIENTEDGE, WC_TREEVIEWA, "",
                                  WS_CHILD | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS, 0, 0,
                                  0, 0, hwnd, (HMENU)2, g_inst, NULL);
+        make_icons();
         HFONT font = CreateFontA(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS,
                                  CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH | FF_MODERN, "Courier New");
         SendMessageA(g_edit, WM_SETFONT, (WPARAM)font, TRUE);
