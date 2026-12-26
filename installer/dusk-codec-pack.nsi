@@ -38,6 +38,9 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "GNU General Public License"
 
 !define MUI_ABORTWARNING
+; Dusk's own icon (tools/make_icons.py)
+!define MUI_ICON "${__FILEDIR__}/../res/dusk.ico"
+!define MUI_UNICON "${__FILEDIR__}/../res/dusk.ico"
 !define MUI_WELCOMEPAGE_TEXT "This will install ${APPNAME} ${VERSION}: current audio and video formats (AV1, HEVC, VP9, H.264, Opus, AAC, FLAC, Matroska, MP4, WebM and many more) for Windows Media Player and other DirectShow players on Windows 98 and Windows Me.$\r$\n$\r$\nDusk Codec Pack is built from LAV Filters and FFmpeg.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README.TXT"
 

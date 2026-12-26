@@ -67,6 +67,11 @@ static std::string g_opening;
 static BOOL g_videoEOS, g_ended;
 static int g_eosTicks;
 static BOOL g_closing;
+static int g_endTicks;    // UI ticks with the clock at the end and no end notice
+static BOOL g_stoppedUI;  // "Stopped": MPC-HC style, the graph stays paused at 0:00
+static BOOL g_starting;   // Play pressed, the clock has not moved yet
+static LONGLONG g_startPos;
+static DWORD g_startTick;
 
 // ---- small helpers ----
 static void msgbox(const char *text, UINT icon = MB_ICONEXCLAMATION)
@@ -553,7 +558,7 @@ static void layout()
 // Size the window so the video area shows the picture at pct percent.
 static void zoom(int pct)
 {
-    if (!g_renderer || g_fullscreen)
+    if (!g_renderer || g_fullscreen || IsIconic(g_main))
         return;
     int w, h, arx, ary;
     g_renderer->GetVideoSize(&w, &h, &arx, &ary);
@@ -579,7 +584,20 @@ static void zoom(int pct)
     GetWindowRect(g_main, &win);
     int extraW = (win.right - win.left) - (video.right - video.left);
     int extraH = (win.bottom - win.top) - (video.bottom - video.top);
-    SetWindowPos(g_main, NULL, 0, 0, w + extraW, h + extraH, SWP_NOMOVE | SWP_NOZORDER);
+    // keep the whole window on the work area (a saved position can put a
+    // larger video past the bottom of an 800x600 screen)
+    RECT work;
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+    int ww = w + extraW, wh = h + extraH, x = win.left, y = win.top;
+    if (x + ww > work.right)
+        x = work.right - ww;
+    if (y + wh > work.bottom)
+        y = work.bottom - wh;
+    if (x < work.left)
+        x = work.left;
+    if (y < work.top)
+        y = work.top;
+    SetWindowPos(g_main, NULL, x, y, ww, wh, SWP_NOZORDER);
 }
 
 static void apply_ontop(BOOL playing)
@@ -723,6 +741,13 @@ static void play()
         seek_to(0); // Play after the end starts again, as in MPC-HC
     if (g_renderer)
         g_renderer->CancelStep();
+    g_stoppedUI = FALSE;
+    g_starting = TRUE;
+    g_startPos = 0;
+    if (g_seeking)
+        g_seeking->GetCurrentPosition(&g_startPos);
+    g_startTick = GetTickCount();
+    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM) "Starting...");
     g_control->Run();
     set_play_state(1);
     apply_ontop(TRUE);
@@ -733,6 +758,7 @@ static void pause()
     if (!g_control)
         return;
     g_control->Pause();
+    g_stoppedUI = g_starting = FALSE;
     set_play_state(2);
     apply_ontop(FALSE);
 }
@@ -852,6 +878,7 @@ static void seek_to(LONGLONG t)
     if (g_duration && t > g_duration)
         t = g_duration;
     g_ended = g_videoEOS = FALSE;
+    g_endTicks = g_eosTicks = 0;
     g_seeking->SetPositions(&t, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
 }
 
@@ -890,6 +917,7 @@ static void frame_step()
         if (st != State_Paused)
             return;
     }
+    g_stoppedUI = FALSE;
     g_renderer->BeginStep();
     g_control->Run(); // the renderer posts WM_DUSK_STEPDONE after one new frame
 }
@@ -929,19 +957,34 @@ static void update_ui()
     // The picture has ended: if Windows' end-of-file notice is held up by
     // the sound renderer, end anyway once the clock reaches the end, or
     // after two seconds.
+    OAFilterState s = State_Stopped;
+    if (g_control)
+        g_control->GetState(0, &s);
     if (g_videoEOS && !g_ended)
     {
         if (++g_eosTicks >= 8 || (g_duration > 0 && cur >= g_duration))
             end_of_file();
     }
+    // The clock has reached the end but no renderer has finished: on a slow
+    // machine the splitter can be held up by the sound renderer, so the
+    // last frames come late or never. End two seconds after the clock does.
+    if (!g_ended && s == State_Running && g_duration > 0 && cur >= g_duration)
+    {
+        if (++g_endTicks >= 8)
+            end_of_file();
+    }
+    else
+        g_endTicks = 0;
+    // "Starting..." until the clock moves (or the graph reports running
+    // and a minute has passed)
+    if (g_starting && (cur != g_startPos || GetTickCount() - g_startTick > 60000))
+        g_starting = FALSE;
     if (g_duration > 0 && !g_seekDragging)
         SendMessageA(g_seek, TBM_SETPOS, TRUE, (LPARAM)(cur * 1000 / g_duration));
     format_time(cur, a, sizeof a);
     format_time(g_duration, b, sizeof b);
-    OAFilterState s = State_Stopped;
-    if (g_control)
-        g_control->GetState(0, &s);
-    const char *st = g_ended ? "Finished" : s == State_Running ? "Playing" : s == State_Paused ? "Paused" : "Stopped";
+    const char *st = g_ended ? "Finished" : g_stoppedUI ? "Stopped" : g_starting ? "Starting..."
+                     : s == State_Running ? "Playing" : s == State_Paused ? "Paused" : "Stopped";
     if (g_rate != 1.0)
         _snprintf(line, sizeof line, "%s    %s / %s    x%g", st, a, b, g_rate);
     else
@@ -1123,12 +1166,17 @@ static void on_command(UINT id)
     case ID_PLAY_STOP:
         if (g_control)
         {
+            // Like MPC-HC: pause at the start instead of stopping the graph,
+            // so Play starts again at once (restarting a stopped graph took
+            // 45 s for MPEG2.MPG in the test VM)
             if (g_renderer)
                 g_renderer->CancelStep();
             g_control->Pause();
             seek_to(0);
-            g_control->Stop();
+            g_stoppedUI = TRUE;
+            g_starting = FALSE;
             set_play_state(0);
+            apply_ontop(FALSE);
             apply_ontop(FALSE);
         }
         break;
@@ -1265,6 +1313,8 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_SIZE:
+        if (wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED)
+            RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN); // 9x: title bar after restore
         layout();
         if (g_video)
             InvalidateRect(g_video, NULL, FALSE);
@@ -1423,6 +1473,11 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
         HWND other = FindWindowA("DuskPlayer", NULL);
         if (other)
         {
+            // We were started by the user (Explorer), so we may bring the
+            // running player to the front; it may not do that itself on 98/Me.
+            if (IsIconic(other))
+                ShowWindow(other, SW_RESTORE);
+            SetForegroundWindow(other);
             COPYDATASTRUCT cd;
             cd.dwData = 0x44555348;
             cd.cbData = (DWORD)arg.size() + 1;

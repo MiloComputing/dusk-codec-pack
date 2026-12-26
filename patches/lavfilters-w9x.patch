@@ -321,6 +321,24 @@ index 760c3448..1c79caed 100644
      void *pRet = NULL;
  
      _asm {
+diff --git a/common/includes/common_defines.h b/common/includes/common_defines.h
+index 671c1013..9c972ebf 100644
+--- a/common/includes/common_defines.h
++++ b/common/includes/common_defines.h
+@@ -32,6 +32,13 @@
+ #define WIN32_LEAN_AND_MEAN
+ #define VC_EXTRALEAN
+ 
++#ifdef DUSK_W9X
++// Dusk Codec Pack names (property pages, tray icon)
++#define LAV_AUDIO "Dusk Audio Decoder"
++#define LAV_VIDEO "Dusk Video Decoder"
++#define LAV_SPLITTER "Dusk Splitter"
++#else
+ #define LAV_AUDIO "LAV Audio Decoder"
+ #define LAV_VIDEO "LAV Video Decoder"
+ #define LAV_SPLITTER "LAV Splitter"
++#endif
 diff --git a/common/includes/moreuuids.h b/common/includes/moreuuids.h
 index df71c4db..b62a890f 100644
 --- a/common/includes/moreuuids.h
@@ -580,6 +598,49 @@ index 110f8f0c..fbb292d3 100644
      HRESULT CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin);
      HRESULT SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt);
  
+diff --git a/decoder/LAVAudio/LAVAudio.rc b/decoder/LAVAudio/LAVAudio.rc
+index cb0252c3..074c2cf9 100644
+--- a/decoder/LAVAudio/LAVAudio.rc
++++ b/decoder/LAVAudio/LAVAudio.rc
+@@ -94,7 +94,7 @@ BEGIN
+     CONTROL         "Expand 6.1 to 7.1",IDC_EXPAND61,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,118,188,74,10
+     CONTROL         "Use Legacy 5.1 channel layout",IDC_OUTPUT51_LEGACY,
+                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,15,202,162,10
+-    LTEXT           "LAV Audio Decoder x.xx",IDC_LAVAUDIO_FOOTER,209,221,149,8,0,WS_EX_RIGHT
++    LTEXT           "Dusk Audio Decoder x.xx",IDC_LAVAUDIO_FOOTER,209,221,149,8,0,WS_EX_RIGHT
+     GROUPBOX        "Output Formats",IDC_OUTPUT_FORMATS,207,59,151,132
+     LTEXT           "Select which output formats are available.\nThe best format is used automatically.",IDC_LBL_OUTPUTFORMATS,213,70,140,22
+     CONTROL         "16-bit Integer",IDC_OUT_S16,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,216,91,61,10
+@@ -145,7 +145,7 @@ IDD_PROPPAGE_FORMATS DIALOGEX 0, 0, 369, 234
+ STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+ FONT 8, "MS Shell Dlg", 400, 0, 0x0
+ BEGIN
+-    LTEXT           "Here you can select which formats LAV Audio should decode.\nBecause LAV Audio supports a wide range of (rare) formats, not all are listed here.\nIf you need to configure a specific format which is not listed, submit a ticket asking for the option.",IDC_LBL_FORMATS,8,10,333,30
++    LTEXT           "Here you can select which formats Dusk Audio should decode.\nBecause Dusk Audio supports a wide range of (rare) formats, not all are listed here.\nIf you need to configure a specific format which is not listed, submit a ticket asking for the option.",IDC_LBL_FORMATS,8,10,333,30
+     CONTROL         "",IDC_CODECS,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,40,351,185
+ END
+ 
+diff --git a/decoder/LAVAudio/LAVAudio.rc2 b/decoder/LAVAudio/LAVAudio.rc2
+index 9892bdd0..95362fcd 100644
+--- a/decoder/LAVAudio/LAVAudio.rc2
++++ b/decoder/LAVAudio/LAVAudio.rc2
+@@ -56,13 +56,13 @@ BEGIN
+     BEGIN
+         BLOCK "040904b0"
+         BEGIN
+-            VALUE "CompanyName", "1f0.de - Hendrik Leppkes"
+-            VALUE "FileDescription", "LAV Audio Decoder - DirectShow Audio Decoder"
++            VALUE "CompanyName", "Milo Software (Dusk Codec Pack), based on LAV Filters by Hendrik Leppkes"
++            VALUE "FileDescription", "Dusk Audio Decoder - DirectShow Audio Decoder (Dusk Codec Pack)"
+             VALUE "FileVersion", LAV_VERSION_STR
+             VALUE "InternalName", "LAVAudio.ax"
+             VALUE "LegalCopyright", "Copyright (C) 2010-2021 Hendrik Leppkes"
+             VALUE "OriginalFilename", "LAVAudio.ax"
+-            VALUE "ProductName", "LAV Audio Decoder"
++            VALUE "ProductName", "Dusk Audio Decoder"
+             VALUE "ProductVersion", LAV_VERSION_STR
+         END
+     END
 diff --git a/decoder/LAVAudio/Media.h b/decoder/LAVAudio/Media.h
 index f6a404eb..150246b6 100644
 --- a/decoder/LAVAudio/Media.h
@@ -1004,6 +1065,48 @@ index 28e2929a..0b095dac 100644
      HRESULT BreakConnect(PIN_DIRECTION dir);
      HRESULT CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin);
  
+diff --git a/decoder/LAVVideo/LAVVideo.rc b/decoder/LAVVideo/LAVVideo.rc
+index 5b243992..1ea732b6 100644
+--- a/decoder/LAVVideo/LAVVideo.rc
++++ b/decoder/LAVVideo/LAVVideo.rc
+@@ -147,14 +147,14 @@ BEGIN
+     CONTROL         "25p/30p (Film)",IDC_SWDEINT_OUT_FILM,"Button",BS_AUTORADIOBUTTON | WS_GROUP,247,248,58,10
+     CONTROL         "50p/60p (Video)",IDC_SWDEINT_OUT_VIDEO,"Button",BS_AUTORADIOBUTTON,315,248,62,10
+     CONTROL         "Enable System Tray Icon",IDC_TRAYICON,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,280,192,10
+-    LTEXT           "LAV Video Decoder x.xx",IDC_LAVVIDEO_FOOTER,248,282,156,8,0,WS_EX_RIGHT
++    LTEXT           "Dusk Video Decoder x.xx",IDC_LAVVIDEO_FOOTER,248,282,156,8,0,WS_EX_RIGHT
+ END
+ 
+ IDD_PROPPAGE_FORMATS DIALOGEX 0, 0, 405, 250
+ STYLE DS_SETFONT | DS_FIXEDSYS | WS_CHILD
+ FONT 8, "MS Shell Dlg", 400, 0, 0x0
+ BEGIN
+-    LTEXT           "Select which formats LAV Video should decode:",IDC_LBL_FORMATS,8,10,378,10
++    LTEXT           "Select which formats Dusk Video should decode:",IDC_LBL_FORMATS,8,10,378,10
+     CONTROL         "",IDC_CODECS,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,20,387,193
+     CONTROL         "Use Microsoft WMV9 MFT decoder for WMV3 and VC-1",IDC_CODECS_MSWMVDMO,
+                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,230,352,10
+diff --git a/decoder/LAVVideo/LAVVideo.rc2 b/decoder/LAVVideo/LAVVideo.rc2
+index 298e16f7..b6431ab9 100644
+--- a/decoder/LAVVideo/LAVVideo.rc2
++++ b/decoder/LAVVideo/LAVVideo.rc2
+@@ -56,13 +56,13 @@ BEGIN
+     BEGIN
+         BLOCK "040904b0"
+         BEGIN
+-            VALUE "CompanyName", "1f0.de - Hendrik Leppkes"
+-            VALUE "FileDescription", "LAV Video Decoder - DirectShow Video Decoder"
++            VALUE "CompanyName", "Milo Software (Dusk Codec Pack), based on LAV Filters by Hendrik Leppkes"
++            VALUE "FileDescription", "Dusk Video Decoder - DirectShow Video Decoder (Dusk Codec Pack)"
+             VALUE "FileVersion", LAV_VERSION_STR
+             VALUE "InternalName", "LAVVideo.ax"
+             VALUE "LegalCopyright", "Copyright (C) 2010-2021 Hendrik Leppkes"
+             VALUE "OriginalFilename", "LAVVideo.ax"
+-            VALUE "ProductName", "LAV Video Decoder"
++            VALUE "ProductName", "Dusk Video Decoder"
+             VALUE "ProductVersion", LAV_VERSION_STR
+         END
+     END
 diff --git a/decoder/LAVVideo/Media.cpp b/decoder/LAVVideo/Media.cpp
 index 7459ab60..58f75e2e 100644
 --- a/decoder/LAVVideo/Media.cpp
@@ -1868,6 +1971,58 @@ index 5851358b..e99cd402 100644
  
  class CLAVOutputPin;
  class CLAVInputPin;
+diff --git a/demuxer/LAVSplitter/LAVSplitter.rc b/demuxer/LAVSplitter/LAVSplitter.rc
+index 39880902..3d597495 100644
+--- a/demuxer/LAVSplitter/LAVSplitter.rc
++++ b/demuxer/LAVSplitter/LAVSplitter.rc
+@@ -96,7 +96,7 @@ BEGIN
+     EDITTEXT        IDC_QUEUE_PACKETS,323,151,54,13,ES_AUTOHSCROLL,WS_EX_RIGHT
+     CONTROL         "",IDC_QUEUE_PACKETS_SPIN,"msctls_updown32",UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS | UDS_HOTTRACK,375,151,11,13
+     CONTROL         "Enable System Tray Icon",IDC_TRAYICON,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,257,192,10
+-    LTEXT           "LAV Splitter x.xx",IDC_SPLITTER_FOOTER,285,259,108,8,0,WS_EX_RIGHT
++    LTEXT           "Dusk Splitter x.xx",IDC_SPLITTER_FOOTER,285,259,108,8,0,WS_EX_RIGHT
+     GROUPBOX        "Format Settings",IDC_FMT_SETTINGS,214,173,179,42
+     CONTROL         "Enable VC-1 Timestamp Correction",IDC_VC1TIMESTAMP,
+                     "Button",BS_AUTO3STATE | WS_TABSTOP,221,185,126,10
+@@ -117,7 +117,7 @@ BEGIN
+     CONTROL         "",IDC_FORMATS,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,43,221,233
+     LTEXT           "Current Input Format: ",IDC_LBL_INPUT,7,7,77,8
+     LTEXT           "matroska",IDC_CUR_INPUT,85,7,117,8
+-    LTEXT           "Select which formats LAV Splitter will demux.\nNote: This has no effect when the file is opened directly by LAV, and only if LAV is loaded automatically in the graph!",IDC_LBL_FORMATS,7,16,221,25
++    LTEXT           "Select which formats Dusk Splitter will demux.\nNote: This has no effect when the file is opened directly by Dusk Splitter, and only if Dusk Splitter is loaded automatically in the graph!",IDC_LBL_FORMATS,7,16,221,25
+ END
+ 
+ 
+@@ -155,7 +155,7 @@ END
+ 
+ STRINGTABLE
+ BEGIN
+-    IDS_PAGE_TITLE          "LAV Splitter"
++    IDS_PAGE_TITLE          "Dusk Splitter"
+     IDS_SUBMODE_NO_SUBS     "No Subtitles"
+     IDS_SUBMODE_FORCED_SUBS "Only Forced Subtitles"
+     IDS_SUBMODE_DEFAULT     "Default"
+diff --git a/demuxer/LAVSplitter/LAVSplitter.rc2 b/demuxer/LAVSplitter/LAVSplitter.rc2
+index cd338298..b9d00b35 100644
+--- a/demuxer/LAVSplitter/LAVSplitter.rc2
++++ b/demuxer/LAVSplitter/LAVSplitter.rc2
+@@ -56,13 +56,13 @@ BEGIN
+     BEGIN
+         BLOCK "040904b0"
+         BEGIN
+-            VALUE "CompanyName", "1f0.de - Hendrik Leppkes"
+-            VALUE "FileDescription", "LAV Splitter - DirectShow Media Splitter"
++            VALUE "CompanyName", "Milo Software (Dusk Codec Pack), based on LAV Filters by Hendrik Leppkes"
++            VALUE "FileDescription", "Dusk Splitter - DirectShow Media Splitter (Dusk Codec Pack)"
+             VALUE "FileVersion", LAV_VERSION_STR
+             VALUE "InternalName", "LAVSplitter.ax"
+             VALUE "LegalCopyright", "Copyright (C) 2010-2021 Hendrik Leppkes"
+             VALUE "OriginalFilename", "LAVSplitter.ax"
+-            VALUE "ProductName", "LAV Splitter"
++            VALUE "ProductName", "Dusk Splitter"
+             VALUE "ProductVersion", LAV_VERSION_STR
+         END
+     END
 diff --git a/demuxer/LAVSplitter/LAVSplitterTrayIcon.cpp b/demuxer/LAVSplitter/LAVSplitterTrayIcon.cpp
 index 0939cb7d..acf3806c 100644
 --- a/demuxer/LAVSplitter/LAVSplitterTrayIcon.cpp

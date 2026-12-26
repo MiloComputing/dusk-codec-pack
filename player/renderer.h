@@ -22,6 +22,7 @@ class CDuskRenderer : public CBaseVideoRenderer
     void OnReceiveFirstSample(IMediaSample *pSample);
     HRESULT ShouldDrawSampleNow(IMediaSample *pSample, REFERENCE_TIME *ptrStart, REFERENCE_TIME *ptrEnd);
     HRESULT EndOfStream();
+    HRESULT BeginFlush();
 
     // Frame step: the player runs the graph after this; the renderer draws
     // frames at once and posts WM_DUSK_STEPDONE when one newer than the frame
@@ -50,5 +51,6 @@ class CDuskRenderer : public CBaseVideoRenderer
     DWORD m_frameSize;
     BOOL m_haveFrame;
     BOOL m_stepping;
+    BOOL m_skipFirst; // after a step: don't show the sample that arrives once paused
     REFERENCE_TIME m_lastStart, m_stepFrom; // start time of the frame on screen
 };
