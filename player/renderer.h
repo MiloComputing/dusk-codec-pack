@@ -28,6 +28,7 @@ class CDuskRenderer : public CBaseVideoRenderer
     // frames at once and posts WM_DUSK_STEPDONE when one newer than the frame
     // on screen has been drawn. (Windows' frame stepping needs a renderer
     // that supports it, which a CBaseVideoRenderer does not.)
+    DWORD LastFrameTick() { return m_lastFrameTick; } // GetTickCount of the last frame drawn
     void BeginStep();
     void CancelStep();
 
@@ -50,6 +51,7 @@ class CDuskRenderer : public CBaseVideoRenderer
     BYTE *m_frame;             // last frame, for repaints
     DWORD m_frameSize;
     BOOL m_haveFrame;
+    volatile DWORD m_lastFrameTick;
     BOOL m_stepping;
     BOOL m_skipFirst; // after a step: don't show the sample that arrives once paused
     REFERENCE_TIME m_lastStart, m_stepFrom; // start time of the frame on screen

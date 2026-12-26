@@ -658,57 +658,166 @@ static void apply_volume()
     g_audio->put_Volume(db);
 }
 
-#define WM_DUSK_RATEDONE (WM_APP + 7) // wParam = HRESULT, lParam = rate * 1000
-static HANDLE g_rateThread;
-static double g_rateWanted = 1.0, g_rateBusyTo = 1.0;
-static UINT g_pendingCmd;
-
-struct RateJob
+// ---- graph worker ----
+// Every call that changes the graph's state (run, pause, seek, speed, frame
+// step) goes to one worker thread, in order. In the test VM those calls
+// took from seconds up to a minute, and made on the window's thread they
+// froze the window and lost the keys pressed meanwhile. The window keeps
+// its own idea of the state (g_target) and doesn't query the graph while
+// the worker is busy.
+#define WM_DUSK_RATEDONE (WM_APP + 7)  // wParam = HRESULT, lParam = rate * 1000
+#define WM_DUSK_GRAPHIDLE (WM_APP + 8) // the worker has done everything queued
+enum GraphOp { G_RUN, G_PAUSE, G_SEEK, G_RATE, G_STEP, G_QUIT };
+struct GraphCmd
 {
+    GraphOp op;
+    LONGLONG t;
     double rate;
-    BOOL run;
 };
+static CRITICAL_SECTION g_qlock;
+static std::vector<GraphCmd> g_queue;
+static HANDLE g_qevent, g_worker;
+static volatile LONG g_busy;        // queue not empty or a command running
+static std::string g_busyLabel;     // status while busy
+static int g_target;                // 0 stopped (paused at 0:00), 1 playing, 2 paused
+static double g_rateWanted = 1.0;
+static LONGLONG g_lastPos;          // last position read, or the last seek target
 
-static DWORD WINAPI rate_thread(LPVOID arg)
+static void graph_exec(const GraphCmd &c)
 {
-    RateJob *job = (RateJob *)arg;
-    CoInitialize(NULL);
-    OAFilterState st;
-    if (job->run)
+    OAFilterState st = State_Stopped;
+    if (!g_control || !g_seeking)
+        return;
+    switch (c.op)
     {
-        g_control->Pause();
-        g_control->GetState(30000, &st);
+    case G_RUN: g_control->Run(); break;
+    case G_PAUSE: g_control->Pause(); break;
+    case G_SEEK: {
+        LONGLONG t = c.t;
+        g_seeking->SetPositions(&t, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
+        break;
     }
-    HRESULT hr = g_seeking->SetRate(job->rate); // Windows re-syncs at the current position itself
-    if (job->run)
-        g_control->Run();
-    CoUninitialize();
-    PostMessageA(g_main, WM_DUSK_RATEDONE, (WPARAM)hr, (LPARAM)(job->rate * 1000 + 0.5));
-    delete job;
-    return 0;
+    case G_RATE: {
+        g_control->GetState(0, &st);
+        BOOL running = st == State_Running;
+        if (running)
+        {
+            g_control->Pause();
+            g_control->GetState(30000, &st);
+        }
+        HRESULT hr = g_seeking->SetRate(c.rate);
+        if (running)
+            g_control->Run();
+        PostMessageA(g_main, WM_DUSK_RATEDONE, (WPARAM)hr, (LPARAM)(c.rate * 1000 + 0.5));
+        break;
+    }
+    case G_STEP:
+        g_control->GetState(0, &st);
+        if (st != State_Paused)
+        {
+            g_control->Pause(); // shows the current frame
+            g_control->GetState(30000, &st);
+        }
+        if (g_renderer)
+        {
+            g_renderer->BeginStep();
+            g_control->Run(); // the renderer posts WM_DUSK_STEPDONE after one new frame
+        }
+        break;
+    case G_QUIT: break;
+    }
 }
 
-static BOOL rate_busy()
+static DWORD WINAPI graph_worker(LPVOID)
 {
-    return g_rateThread != NULL;
-}
-
-static void wait_rate_thread()
-{
-    while (g_rateThread && MsgWaitForMultipleObjects(1, &g_rateThread, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
+    CoInitialize(NULL);
+    for (;;)
     {
+        WaitForSingleObject(g_qevent, INFINITE);
+        for (;;)
+        {
+            EnterCriticalSection(&g_qlock);
+            if (g_queue.empty())
+            {
+                InterlockedExchange(&g_busy, 0);
+                LeaveCriticalSection(&g_qlock);
+                PostMessageA(g_main, WM_DUSK_GRAPHIDLE, 0, 0);
+                break;
+            }
+            GraphCmd c = g_queue.front();
+            g_queue.erase(g_queue.begin());
+            LeaveCriticalSection(&g_qlock);
+            if (c.op == G_QUIT)
+            {
+                CoUninitialize();
+                return 0;
+            }
+            graph_exec(c);
+        }
+    }
+}
+
+static void graph_post(GraphOp op, LONGLONG t = 0, double rate = 1.0, const char *label = NULL)
+{
+    if (!g_control && op != G_QUIT)
+        return;
+    GraphCmd c = {op, t, rate};
+    EnterCriticalSection(&g_qlock);
+    // a newer seek or speed replaces one still waiting at the end
+    if (!g_queue.empty() && (op == G_SEEK || op == G_RATE) && g_queue.back().op == op)
+        g_queue.back() = c;
+    else
+        g_queue.push_back(c);
+    InterlockedExchange(&g_busy, 1);
+    LeaveCriticalSection(&g_qlock);
+    if (label)
+        g_busyLabel = label;
+    SetEvent(g_qevent);
+}
+
+static BOOL graph_busy()
+{
+    return g_busy != 0;
+}
+
+// wait (answering messages) until the worker has done everything queued;
+// FALSE if it is still busy after ms milliseconds
+static BOOL graph_wait_idle(DWORD ms = INFINITE)
+{
+    DWORD t0 = GetTickCount();
+    while (graph_busy())
+    {
+        if (ms != INFINITE && GetTickCount() - t0 > ms)
+            return FALSE;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
         MSG m;
         while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
         {
-            if (m.message == WM_DUSK_RATEDONE)
+            if (m.message == WM_DUSK_GRAPHIDLE || m.message == WM_DUSK_RATEDONE || m.message == WM_GRAPHNOTIFY)
                 continue;
             TranslateMessage(&m);
             DispatchMessageA(&m);
         }
     }
-    if (g_rateThread)
-        CloseHandle(g_rateThread);
-    g_rateThread = NULL;
+    return TRUE;
+}
+
+static void graph_start()
+{
+    InitializeCriticalSection(&g_qlock);
+    g_qevent = CreateEventA(NULL, FALSE, FALSE, NULL);
+    DWORD id;
+    g_worker = CreateThread(NULL, 0, graph_worker, NULL, 0, &id);
+}
+
+static void graph_stop()
+{
+    graph_post(G_QUIT);
+    if (g_worker)
+    {
+        WaitForSingleObject(g_worker, 10000);
+        CloseHandle(g_worker);
+    }
 }
 
 static void wait_open_thread()
@@ -740,10 +849,10 @@ static void close_media()
     KillTimer(g_main, TIMER_UI);
     if (g_openThread)
         wait_open_thread();
-    if (g_rateThread)
-        wait_rate_thread();
-    g_pendingCmd = 0;
+    if (!graph_wait_idle(g_closing ? 60000 : INFINITE))
+        ExitProcess(0); // exiting, and the graph is stuck in a call: don't hang around invisible
     g_rateWanted = 1.0;
+    g_target = 0;
     g_opening.clear();
     g_videoEOS = g_ended = FALSE;
     if (g_renderer)
@@ -800,12 +909,11 @@ static void play()
         g_renderer->CancelStep();
     g_stoppedUI = FALSE;
     g_starting = TRUE;
-    g_startPos = 0;
-    if (g_seeking)
-        g_seeking->GetCurrentPosition(&g_startPos);
+    g_startPos = -1; // read when the worker is idle again
     g_startTick = GetTickCount();
+    g_target = 1;
     SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM) "Starting...");
-    g_control->Run();
+    graph_post(G_RUN, 0, 1.0, "Starting...");
     set_play_state(1);
     apply_ontop(TRUE);
 }
@@ -814,16 +922,16 @@ static void pause()
 {
     if (!g_control)
         return;
-    g_control->Pause();
+    graph_post(G_PAUSE, 0, 1.0, "Pausing...");
     g_stoppedUI = g_starting = FALSE;
+    g_target = 2;
     set_play_state(2);
     apply_ontop(FALSE);
 }
 
 static BOOL is_playing()
 {
-    OAFilterState s = State_Stopped;
-    return g_control && SUCCEEDED(g_control->GetState(50, &s)) && s == State_Running;
+    return g_control && g_target == 1 && !g_ended;
 }
 
 static DWORD WINAPI open_thread(LPVOID arg)
@@ -914,13 +1022,7 @@ static void finish_open(HRESULT hr)
     apply_volume();
     set_title();
     if (g_renderer && !IsZoomed(g_main) && !g_fullscreen)
-    {
-        // show the first frame, then fit the window to the video
-        g_control->Pause();
-        OAFilterState s;
-        g_control->GetState(2000, &s);
-        zoom(0);
-    }
+        zoom(0); // the video size is known once the renderer is connected
     update_toolbar_enabled(TRUE, g_renderer != NULL, TRUE);
     play();
     SetTimer(g_main, TIMER_UI, 250, NULL);
@@ -936,14 +1038,16 @@ static void seek_to(LONGLONG t)
         t = g_duration;
     g_ended = g_videoEOS = FALSE;
     g_endTicks = g_eosTicks = 0;
-    g_seeking->SetPositions(&t, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
+    g_lastPos = t;
+    graph_post(G_SEEK, t, 1.0, "Seeking...");
 }
 
 static void seek_by(LONGLONG delta)
 {
-    LONGLONG cur = 0;
-    if (g_seeking && SUCCEEDED(g_seeking->GetCurrentPosition(&cur)))
-        seek_to(cur + delta);
+    // from the last known position, so quick presses add up
+    if (g_seeking && !graph_busy())
+        g_seeking->GetCurrentPosition(&g_lastPos);
+    seek_to(g_lastPos + delta);
 }
 
 static void update_ui();
@@ -953,109 +1057,63 @@ static void update_ui();
 // window's thread froze the window and dropped every key pressed meanwhile.
 // While it runs the window doesn't touch the graph; the newest speed asked
 // for and the last playback command are kept and done afterwards.
-static void show_rate_status(double r)
-{
-    char line[64];
-    _snprintf(line, sizeof line, "Changing speed to x%g...", r);
-    line[sizeof line - 1] = 0;
-    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)line);
-}
-
 static void set_rate(double r)
 {
     if (!g_seeking || !g_control)
         return;
+    // DirectSound can't play faster than about 100 kHz, so with sound x2 is
+    // the most (44.1/48 kHz x4 would be 176/192 kHz: in run 18 the change
+    // to x4 never came back)
+    double maxRate = g_audio ? 2.0 : 4.0;
     if (r < 0.25)
         r = 0.25;
-    if (r > 4.0)
-        r = 4.0;
+    if (r > maxRate)
+        r = maxRate;
+    if (r == g_rateWanted)
+        return;
     g_rateWanted = r;
-    if (rate_busy())
-    {
-        show_rate_status(r); // done when the current change finishes
-        return;
-    }
-    if (r == g_rate)
-        return;
-    OAFilterState st = State_Stopped;
-    g_control->GetState(0, &st);
-    BOOL running = st == State_Running && !g_ended;
-    if (!running)
-    {
-        // paused, stopped or finished: quick, no restart needed
-        if (SUCCEEDED(g_seeking->SetRate(r)))
-            g_rate = r;
-        update_ui();
-        return;
-    }
-    RateJob *job = new RateJob;
-    job->rate = r;
-    job->run = TRUE;
-    g_rateBusyTo = r;
-    DWORD id;
-    g_rateThread = CreateThread(NULL, 0, rate_thread, job, 0, &id);
-    if (!g_rateThread)
-    {
-        delete job;
-        return;
-    }
-    show_rate_status(r);
+    char label[64];
+    _snprintf(label, sizeof label, "Changing speed to x%g...", r);
+    label[sizeof label - 1] = 0;
+    graph_post(G_RATE, 0, r, label);
+    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)label);
 }
-
-static void on_command(UINT id);
-static void on_graph_event();
 
 static void rate_done(HRESULT hr, double r)
 {
-    if (g_rateThread)
-    {
-        WaitForSingleObject(g_rateThread, INFINITE);
-        CloseHandle(g_rateThread);
-        g_rateThread = NULL;
-    }
     if (SUCCEEDED(hr))
         g_rate = r;
-    g_starting = TRUE; // "Starting..." until the clock moves again
-    g_startPos = 0;
-    if (g_seeking)
-        g_seeking->GetCurrentPosition(&g_startPos);
-    g_startTick = GetTickCount();
-    on_graph_event(); // anything that came in meanwhile
-    if (g_rateWanted != g_rate)
-        set_rate(g_rateWanted); // asked for another speed meanwhile
-    if (!rate_busy() && g_pendingCmd)
+    else if (r == g_rateWanted)
     {
-        UINT c = g_pendingCmd;
-        g_pendingCmd = 0;
-        on_command(c);
+        g_rateWanted = g_rate;
+        char m[64];
+        _snprintf(m, sizeof m, "Speed x%g is not supported for this file", r);
+        m[sizeof m - 1] = 0;
+        SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)m);
+    }
+    if (g_target == 1)
+    {
+        g_starting = TRUE; // "Starting..." until the clock moves again
+        g_startPos = -1;
+        g_startTick = GetTickCount();
     }
 }
 
 static void frame_step()
 {
-    if (!g_control || !g_renderer)
+    if (!g_control || !g_renderer || g_ended)
         return;
-    if (g_ended)
-        return;
-    OAFilterState st = State_Stopped;
-    g_control->GetState(0, &st);
-    if (st != State_Paused)
-    {
-        // stopped or playing: pause first, which shows the current frame
-        pause();
-        g_control->GetState(2000, &st);
-        if (st != State_Paused)
-            return;
-    }
-    g_stoppedUI = FALSE;
-    g_renderer->BeginStep();
-    g_control->Run(); // the renderer posts WM_DUSK_STEPDONE after one new frame
+    g_stoppedUI = g_starting = FALSE;
+    g_target = 2;
+    set_play_state(2);
+    apply_ontop(FALSE);
+    graph_post(G_STEP, 0, 1.0, "Stepping...");
 }
 
 static void step_done()
 {
-    if (g_control)
-        g_control->Pause();
+    graph_post(G_PAUSE, 0, 1.0, "Stepping...");
+    g_target = 2;
     set_play_state(2);
 }
 
@@ -1071,8 +1129,8 @@ static void end_of_file()
     }
     if (g_renderer)
         g_renderer->CancelStep();
-    if (g_control)
-        g_control->Pause();
+    graph_post(G_PAUSE, 0, 1.0, "Finished");
+    g_target = 2;
     set_play_state(2);
     apply_ontop(FALSE);
     g_ended = TRUE;
@@ -1082,10 +1140,23 @@ static void update_ui()
 {
     LONGLONG cur = 0;
     char a[32], b[32], line[96];
-    if (g_rateThread)
-        return; // the graph is changing speed; the status says so
+    if (graph_busy())
+    {
+        // don't wait on the graph while the worker changes it
+        char busy[96];
+        if (g_rateWanted != 1.0 && g_busyLabel.compare(0, 8, "Changing") != 0)
+            _snprintf(busy, sizeof busy, "%s    x%g", g_busyLabel.c_str(), g_rateWanted);
+        else
+            _snprintf(busy, sizeof busy, "%s", g_busyLabel.c_str());
+        busy[sizeof busy - 1] = 0;
+        SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)busy);
+        return;
+    }
     if (g_seeking)
         g_seeking->GetCurrentPosition(&cur);
+    g_lastPos = cur;
+    if (g_starting && g_startPos < 0)
+        g_startPos = cur;
     // The picture has ended: if Windows' end-of-file notice is held up by
     // the sound renderer, end anyway once the clock reaches the end, or
     // after two seconds.
@@ -1101,7 +1172,8 @@ static void update_ui()
     // The clock has reached the end but no renderer has finished: on a slow
     // machine the splitter can be held up by the sound renderer, so the
     // last frames come late or never. End two seconds after the clock does.
-    if (!g_ended && s == State_Running && g_duration > 0 && cur >= g_duration)
+    if (!g_ended && s == State_Running && g_duration > 0 && cur >= g_duration &&
+        (!g_renderer || GetTickCount() - g_renderer->LastFrameTick() > 2000))
     {
         if (++g_endTicks >= 8)
             end_of_file();
@@ -1110,7 +1182,7 @@ static void update_ui()
         g_endTicks = 0;
     // "Starting..." until the clock moves (or the graph reports running
     // and a minute has passed)
-    if (g_starting && (cur != g_startPos || GetTickCount() - g_startTick > 60000))
+    if (g_starting && ((g_startPos >= 0 && cur != g_startPos) || GetTickCount() - g_startTick > 60000))
         g_starting = FALSE;
     if (g_duration > 0 && !g_seekDragging)
         SendMessageA(g_seek, TBM_SETPOS, TRUE, (LPARAM)(cur * 1000 / g_duration));
@@ -1204,8 +1276,7 @@ static INT_PTR CALLBACK goto_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
     {
         LONGLONG cur = 0;
         char t[32];
-        if (g_seeking)
-            g_seeking->GetCurrentPosition(&cur);
+        cur = g_lastPos;
         format_time(cur, t, sizeof t);
         SetDlgItemTextA(dlg, IDC_GOTO_TIME, t);
         return TRUE;
@@ -1237,19 +1308,6 @@ static void run_tool(const char *exe, const std::string &arg)
 
 static void on_command(UINT id)
 {
-    if (g_rateThread)
-    {
-        switch (id)
-        {
-        case ID_PLAY_DECRATE: case ID_PLAY_INCRATE: case ID_PLAY_RESETRATE:
-            break; // set_rate keeps the newest one
-        case ID_PLAY_PLAY: case ID_PLAY_PAUSE: case ID_PLAY_PLAYPAUSE: case ID_PLAY_STOP: case ID_PLAY_FRAMESTEP:
-        case ID_PLAY_SEEKFORWARDMED: case ID_PLAY_SEEKBACKWARDMED: case ID_PLAY_SEEKFORWARDLARGE:
-        case ID_PLAY_SEEKBACKWARDLARGE: case ID_NAVIGATE_GOTO:
-            g_pendingCmd = id; // done when the speed change finishes
-            return;
-        }
-    }
     if (id >= ID_RECENT_FIRST && id < ID_RECENT_FIRST + 10)
     {
         size_t n = id - ID_RECENT_FIRST;
@@ -1301,8 +1359,8 @@ static void on_command(UINT id)
             pause();
         break;
     // from the speed already asked for, so quick presses add up
-    case ID_PLAY_DECRATE: set_rate((rate_busy() ? g_rateWanted : g_rate) / 2); break;
-    case ID_PLAY_INCRATE: set_rate((rate_busy() ? g_rateWanted : g_rate) * 2); break;
+    case ID_PLAY_DECRATE: set_rate(g_rateWanted / 2); break;
+    case ID_PLAY_INCRATE: set_rate(g_rateWanted * 2); break;
     case ID_PLAY_RESETRATE: set_rate(1.0); break;
     case ID_PLAY_PLAYPAUSE:
         if (is_playing())
@@ -1318,8 +1376,10 @@ static void on_command(UINT id)
             // 45 s for MPEG2.MPG in the test VM)
             if (g_renderer)
                 g_renderer->CancelStep();
-            g_control->Pause();
+            graph_post(G_PAUSE, 0, 1.0, "Stopping...");
             seek_to(0);
+            g_busyLabel = "Stopping...";
+            g_target = 0;
             g_stoppedUI = TRUE;
             g_starting = FALSE;
             set_play_state(0);
@@ -1370,8 +1430,8 @@ static void on_command(UINT id)
 
 static void on_graph_event()
 {
-    if (g_rateThread)
-        return; // handled once the speed change is done (rate_done)
+    if (graph_busy())
+        return; // handled when the worker is idle (WM_DUSK_GRAPHIDLE)
     long code;
     LONG_PTR p1, p2;
     while (g_events && g_events->GetEvent(&code, &p1, &p2, 0) == S_OK)
@@ -1535,6 +1595,9 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DUSK_RATEDONE:
         rate_done((HRESULT)wp, (double)lp / 1000.0);
+        return 0;
+    case WM_DUSK_GRAPHIDLE:
+        on_graph_event(); // anything that came in meanwhile
         update_ui();
         return 0;
     case WM_DUSK_STEPDONE:
@@ -1646,6 +1709,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
 
     // keep the window and keys responsive while decoding uses the CPU
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    graph_start();
 
     WNDCLASSA wc;
     ZeroMemory(&wc, sizeof wc);
@@ -1688,6 +1752,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
             DispatchMessageA(&m);
         }
     }
+    graph_stop();
     CoUninitialize();
     return 0;
 }

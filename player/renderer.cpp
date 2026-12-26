@@ -7,7 +7,7 @@ static const GUID CLSID_DuskRenderer = {0x3c1f5a7e, 0x2b6d, 0x4e8a, {0x9d, 0x41,
 CDuskRenderer::CDuskRenderer(HWND video, HWND notify, HRESULT *phr)
     : CBaseVideoRenderer(CLSID_DuskRenderer, NAME("Dusk Video Renderer"), NULL, phr), m_video(video),
       m_notify(notify), m_arx(0), m_ary(0), m_mode(0), m_fixx(4), m_fixy(3), m_frame(NULL), m_frameSize(0),
-      m_haveFrame(FALSE), m_stepping(FALSE), m_skipFirst(FALSE), m_lastStart(0), m_stepFrom(0)
+      m_haveFrame(FALSE), m_lastFrameTick(0), m_stepping(FALSE), m_skipFirst(FALSE), m_lastStart(0), m_stepFrom(0)
 {
     ZeroMemory(&m_bih, sizeof m_bih);
     SetRectEmpty(&m_src);
@@ -138,6 +138,7 @@ HRESULT CDuskRenderer::DoRenderSample(IMediaSample *pSample)
         Draw(hdc);
         ReleaseDC(m_video, hdc);
     }
+    m_lastFrameTick = GetTickCount();
     if (stepDone)
         PostMessageA(m_notify, WM_DUSK_STEPDONE, 0, 0);
     return S_OK;
