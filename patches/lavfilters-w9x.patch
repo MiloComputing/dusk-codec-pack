@@ -599,7 +599,7 @@ index 110f8f0c..fbb292d3 100644
      HRESULT SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt);
  
 diff --git a/decoder/LAVAudio/LAVAudio.rc b/decoder/LAVAudio/LAVAudio.rc
-index cb0252c3..074c2cf9 100644
+index cb0252c3..2dc79833 100644
 --- a/decoder/LAVAudio/LAVAudio.rc
 +++ b/decoder/LAVAudio/LAVAudio.rc
 @@ -94,7 +94,7 @@ BEGIN
@@ -620,6 +620,15 @@ index cb0252c3..074c2cf9 100644
      CONTROL         "",IDC_CODECS,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,40,351,185
  END
  
+@@ -240,7 +240,7 @@ END
+ 
+ STRINGTABLE
+ BEGIN
+-    IDS_SETTINGS            "Audio Settings"
++    IDS_SETTINGS            "Dusk Audio"
+     IDS_STATUS              "Status"
+     IDS_FORMATS             "Formats"
+     IDS_MIXER               "Mixing"
 diff --git a/decoder/LAVAudio/LAVAudio.rc2 b/decoder/LAVAudio/LAVAudio.rc2
 index 9892bdd0..95362fcd 100644
 --- a/decoder/LAVAudio/LAVAudio.rc2
@@ -1066,7 +1075,7 @@ index 28e2929a..0b095dac 100644
      HRESULT CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin);
  
 diff --git a/decoder/LAVVideo/LAVVideo.rc b/decoder/LAVVideo/LAVVideo.rc
-index 5b243992..1ea732b6 100644
+index 5b243992..271259f7 100644
 --- a/decoder/LAVVideo/LAVVideo.rc
 +++ b/decoder/LAVVideo/LAVVideo.rc
 @@ -147,14 +147,14 @@ BEGIN
@@ -1086,6 +1095,15 @@ index 5b243992..1ea732b6 100644
      CONTROL         "",IDC_CODECS,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,7,20,387,193
      CONTROL         "Use Microsoft WMV9 MFT decoder for WMV3 and VC-1",IDC_CODECS_MSWMVDMO,
                      "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,230,352,10
+@@ -207,7 +207,7 @@ END
+ 
+ STRINGTABLE
+ BEGIN
+-    IDS_SETTINGS            "Video Settings"
++    IDS_SETTINGS            "Dusk Video"
+     IDS_FORMATS             "Formats"
+     IDS_FIELDORDER_AUTO     "Auto"
+     IDS_FIELDORDER_TOP      "Top-Field First"
 diff --git a/decoder/LAVVideo/LAVVideo.rc2 b/decoder/LAVVideo/LAVVideo.rc2
 index 298e16f7..b6431ab9 100644
 --- a/decoder/LAVVideo/LAVVideo.rc2

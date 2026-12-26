@@ -889,16 +889,38 @@ static void seek_by(LONGLONG delta)
         seek_to(cur + delta);
 }
 
+static void update_ui();
+
 static void set_rate(double r)
 {
-    if (!g_seeking)
+    if (!g_seeking || !g_control)
         return;
     if (r < 0.25)
         r = 0.25;
     if (r > 4.0)
         r = 4.0;
+    if (r == g_rate || g_starting)
+        return; // a change is still starting: don't pile presses up
+    // Changing the rate of a running graph froze playback in the test VM
+    // (the renderers re-sync on the clock). Do it while paused, at the
+    // current position, then play again.
+    OAFilterState st = State_Stopped;
+    g_control->GetState(0, &st);
+    BOOL wasRunning = st == State_Running && !g_ended;
+    LONGLONG pos = 0;
+    g_seeking->GetCurrentPosition(&pos);
+    if (wasRunning)
+    {
+        g_control->Pause();
+        g_control->GetState(2000, &st);
+    }
     if (SUCCEEDED(g_seeking->SetRate(r)))
         g_rate = r;
+    if (!g_ended)
+        seek_to(pos);
+    if (wasRunning)
+        play();
+    update_ui();
 }
 
 static void frame_step()
@@ -962,7 +984,8 @@ static void update_ui()
         g_control->GetState(0, &s);
     if (g_videoEOS && !g_ended)
     {
-        if (++g_eosTicks >= 8 || (g_duration > 0 && cur >= g_duration))
+        // at another speed, wait for the clock: the renderers' timing differs
+        if ((g_rate == 1.0 && ++g_eosTicks >= 8) || (g_duration > 0 && cur >= g_duration))
             end_of_file();
     }
     // The clock has reached the end but no renderer has finished: on a slow

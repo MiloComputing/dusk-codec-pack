@@ -151,6 +151,19 @@ static int add_shell_icon(const char *path, BOOL byType, int replace)
     return n;
 }
 
+static int add_exe_icon(const char *exe)
+{
+    char path[MAX_PATH], *fp;
+    HICON small = NULL;
+    if (!SearchPathA(NULL, exe, NULL, sizeof path, path, &fp))
+        return -1;
+    if (ExtractIconExA(path, 0, NULL, &small, 1) < 1 || !small)
+        return -1;
+    int n = ImageList_ReplaceIcon(g_icons, -1, small);
+    DestroyIcon(small);
+    return n;
+}
+
 static void make_icons()
 {
     g_icons = ImageList_Create(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), ILC_COLORDDB | ILC_MASK, 8,
@@ -168,8 +181,15 @@ static void make_icons()
     // the types Windows has icons for out of the box, and Dusk never takes over
     static const char *types[] = {"x.avi", "x.wav", "x.txt", "x.bmp", "x"};
     for (int i = 0; i < 5; i++)
+    {
+        // Audio: Volume Control's speaker. On Me, .avi and .wav both belong
+        // to Media Player and share one icon, so the type icon can't tell
+        // video from audio.
+        if (i == 1 && add_exe_icon("sndvol32.exe") >= 0)
+            continue;
         if (add_shell_icon(types[i], TRUE, -1) < 0)
             add_shell_icon("x", TRUE, -1); // keep the indices in step
+    }
     add_shell_icon("x", TRUE, -1);         // ICON_FILE, replaced by the file's own icon
     TreeView_SetImageList(g_tree, g_icons, TVSIL_NORMAL);
 }

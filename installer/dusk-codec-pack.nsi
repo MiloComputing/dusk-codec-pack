@@ -114,9 +114,9 @@ Section "Filters" SecFilters
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Player.lnk" "$INSTDIR\DPLAYER.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Tweak.lnk" "$INSTDIR\DUSKTWK.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Info.lnk" "$INSTDIR\DUSKINFO.EXE"
-  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Splitter Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVSplitter.ax",OpenConfiguration'
-  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Video Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVVideo.ax",OpenConfiguration'
-  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Audio Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVAudio.ax",OpenConfiguration'
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Splitter Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVSplitter.ax",OpenConfiguration' "$INSTDIR\Filters\LAVSplitter.ax" 0
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Video Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVVideo.ax",OpenConfiguration' "$INSTDIR\Filters\LAVVideo.ax" 0
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Audio Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVAudio.ax",OpenConfiguration' "$INSTDIR\Filters\LAVAudio.ax" 0
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Read Me.lnk" "$INSTDIR\README.TXT"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Uninstall.lnk" "$INSTDIR\uninstall.exe"
 

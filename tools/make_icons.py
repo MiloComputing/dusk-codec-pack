@@ -109,10 +109,19 @@ def ico_entry(rgba, bpp):
     rgb = Image.new('RGB', rgba.size, (0, 0, 0))
     rgb.paste(rgba, (0, 0), alpha)
     if bpp == 8:
-        pal_img = rgb.quantize(colors=255, method=Image.MEDIANCUT, dither=Image.NONE)
-        pal = pal_img.getpalette()[:256 * 3]
-        pal += [0] * (256 * 3 - len(pal))
-        colors = [tuple(pal[i * 3:i * 3 + 3]) for i in range(256)]
+        # Index 0 must be black: transparent pixels are drawn as
+        # (screen AND mask) XOR colour, so their colour has to be 0 or they
+        # invert the background (the black/blue boxes seen in run 16).
+        q = rgb.quantize(colors=255, method=Image.MEDIANCUT, dither=Image.NONE)
+        pal = q.getpalette()[:255 * 3]
+        pal += [0] * (255 * 3 - len(pal))
+        colors = [(0, 0, 0)] + [tuple(pal[i * 3:i * 3 + 3]) for i in range(255)]
+        qi = q.load()
+        pal_img = Image.new('P', rgb.size)
+        pi = pal_img.load()
+        for y in range(rgb.size[1]):
+            for x in range(rgb.size[0]):
+                pi[x, y] = qi[x, y] + 1
     else:
         p = Image.new('P', (1, 1))
         p.putpalette(sum(VGA, ()) + (0,) * (256 * 3 - 48))
@@ -120,6 +129,7 @@ def ico_entry(rgba, bpp):
         colors = VGA
     idx = pal_img.load()
     a = alpha.load()
+    assert colors[0] == (0, 0, 0)
     # XOR (colour) rows, bottom-up, padded to 4 bytes
     xor = b''
     for y in range(size - 1, -1, -1):
