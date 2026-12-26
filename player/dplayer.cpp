@@ -658,6 +658,59 @@ static void apply_volume()
     g_audio->put_Volume(db);
 }
 
+#define WM_DUSK_RATEDONE (WM_APP + 7) // wParam = HRESULT, lParam = rate * 1000
+static HANDLE g_rateThread;
+static double g_rateWanted = 1.0, g_rateBusyTo = 1.0;
+static UINT g_pendingCmd;
+
+struct RateJob
+{
+    double rate;
+    BOOL run;
+};
+
+static DWORD WINAPI rate_thread(LPVOID arg)
+{
+    RateJob *job = (RateJob *)arg;
+    CoInitialize(NULL);
+    OAFilterState st;
+    if (job->run)
+    {
+        g_control->Pause();
+        g_control->GetState(30000, &st);
+    }
+    HRESULT hr = g_seeking->SetRate(job->rate); // Windows re-syncs at the current position itself
+    if (job->run)
+        g_control->Run();
+    CoUninitialize();
+    PostMessageA(g_main, WM_DUSK_RATEDONE, (WPARAM)hr, (LPARAM)(job->rate * 1000 + 0.5));
+    delete job;
+    return 0;
+}
+
+static BOOL rate_busy()
+{
+    return g_rateThread != NULL;
+}
+
+static void wait_rate_thread()
+{
+    while (g_rateThread && MsgWaitForMultipleObjects(1, &g_rateThread, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
+    {
+        MSG m;
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+        {
+            if (m.message == WM_DUSK_RATEDONE)
+                continue;
+            TranslateMessage(&m);
+            DispatchMessageA(&m);
+        }
+    }
+    if (g_rateThread)
+        CloseHandle(g_rateThread);
+    g_rateThread = NULL;
+}
+
 static void wait_open_thread()
 {
     // let RenderFile give up, then wait for the worker, still answering messages
@@ -687,6 +740,10 @@ static void close_media()
     KillTimer(g_main, TIMER_UI);
     if (g_openThread)
         wait_open_thread();
+    if (g_rateThread)
+        wait_rate_thread();
+    g_pendingCmd = 0;
+    g_rateWanted = 1.0;
     g_opening.clear();
     g_videoEOS = g_ended = FALSE;
     if (g_renderer)
@@ -891,6 +948,19 @@ static void seek_by(LONGLONG delta)
 
 static void update_ui();
 
+// Speed changes run on a worker thread: in the test VM pausing, setting
+// the rate and restarting a running graph took ~22 s, and doing it on the
+// window's thread froze the window and dropped every key pressed meanwhile.
+// While it runs the window doesn't touch the graph; the newest speed asked
+// for and the last playback command are kept and done afterwards.
+static void show_rate_status(double r)
+{
+    char line[64];
+    _snprintf(line, sizeof line, "Changing speed to x%g...", r);
+    line[sizeof line - 1] = 0;
+    SendMessageA(g_status, SB_SETTEXTA, 0, (LPARAM)line);
+}
+
 static void set_rate(double r)
 {
     if (!g_seeking || !g_control)
@@ -899,28 +969,66 @@ static void set_rate(double r)
         r = 0.25;
     if (r > 4.0)
         r = 4.0;
-    if (r == g_rate || g_starting)
-        return; // a change is still starting: don't pile presses up
-    // Changing the rate of a running graph froze playback in the test VM
-    // (the renderers re-sync on the clock). Do it while paused, at the
-    // current position, then play again.
+    g_rateWanted = r;
+    if (rate_busy())
+    {
+        show_rate_status(r); // done when the current change finishes
+        return;
+    }
+    if (r == g_rate)
+        return;
     OAFilterState st = State_Stopped;
     g_control->GetState(0, &st);
-    BOOL wasRunning = st == State_Running && !g_ended;
-    LONGLONG pos = 0;
-    g_seeking->GetCurrentPosition(&pos);
-    if (wasRunning)
+    BOOL running = st == State_Running && !g_ended;
+    if (!running)
     {
-        g_control->Pause();
-        g_control->GetState(2000, &st);
+        // paused, stopped or finished: quick, no restart needed
+        if (SUCCEEDED(g_seeking->SetRate(r)))
+            g_rate = r;
+        update_ui();
+        return;
     }
-    if (SUCCEEDED(g_seeking->SetRate(r)))
+    RateJob *job = new RateJob;
+    job->rate = r;
+    job->run = TRUE;
+    g_rateBusyTo = r;
+    DWORD id;
+    g_rateThread = CreateThread(NULL, 0, rate_thread, job, 0, &id);
+    if (!g_rateThread)
+    {
+        delete job;
+        return;
+    }
+    show_rate_status(r);
+}
+
+static void on_command(UINT id);
+static void on_graph_event();
+
+static void rate_done(HRESULT hr, double r)
+{
+    if (g_rateThread)
+    {
+        WaitForSingleObject(g_rateThread, INFINITE);
+        CloseHandle(g_rateThread);
+        g_rateThread = NULL;
+    }
+    if (SUCCEEDED(hr))
         g_rate = r;
-    if (!g_ended)
-        seek_to(pos);
-    if (wasRunning)
-        play();
-    update_ui();
+    g_starting = TRUE; // "Starting..." until the clock moves again
+    g_startPos = 0;
+    if (g_seeking)
+        g_seeking->GetCurrentPosition(&g_startPos);
+    g_startTick = GetTickCount();
+    on_graph_event(); // anything that came in meanwhile
+    if (g_rateWanted != g_rate)
+        set_rate(g_rateWanted); // asked for another speed meanwhile
+    if (!rate_busy() && g_pendingCmd)
+    {
+        UINT c = g_pendingCmd;
+        g_pendingCmd = 0;
+        on_command(c);
+    }
 }
 
 static void frame_step()
@@ -974,6 +1082,8 @@ static void update_ui()
 {
     LONGLONG cur = 0;
     char a[32], b[32], line[96];
+    if (g_rateThread)
+        return; // the graph is changing speed; the status says so
     if (g_seeking)
         g_seeking->GetCurrentPosition(&cur);
     // The picture has ended: if Windows' end-of-file notice is held up by
@@ -1127,6 +1237,19 @@ static void run_tool(const char *exe, const std::string &arg)
 
 static void on_command(UINT id)
 {
+    if (g_rateThread)
+    {
+        switch (id)
+        {
+        case ID_PLAY_DECRATE: case ID_PLAY_INCRATE: case ID_PLAY_RESETRATE:
+            break; // set_rate keeps the newest one
+        case ID_PLAY_PLAY: case ID_PLAY_PAUSE: case ID_PLAY_PLAYPAUSE: case ID_PLAY_STOP: case ID_PLAY_FRAMESTEP:
+        case ID_PLAY_SEEKFORWARDMED: case ID_PLAY_SEEKBACKWARDMED: case ID_PLAY_SEEKFORWARDLARGE:
+        case ID_PLAY_SEEKBACKWARDLARGE: case ID_NAVIGATE_GOTO:
+            g_pendingCmd = id; // done when the speed change finishes
+            return;
+        }
+    }
     if (id >= ID_RECENT_FIRST && id < ID_RECENT_FIRST + 10)
     {
         size_t n = id - ID_RECENT_FIRST;
@@ -1177,8 +1300,9 @@ static void on_command(UINT id)
         if (g_control)
             pause();
         break;
-    case ID_PLAY_DECRATE: set_rate(g_rate / 2); break;
-    case ID_PLAY_INCRATE: set_rate(g_rate * 2); break;
+    // from the speed already asked for, so quick presses add up
+    case ID_PLAY_DECRATE: set_rate((rate_busy() ? g_rateWanted : g_rate) / 2); break;
+    case ID_PLAY_INCRATE: set_rate((rate_busy() ? g_rateWanted : g_rate) * 2); break;
     case ID_PLAY_RESETRATE: set_rate(1.0); break;
     case ID_PLAY_PLAYPAUSE:
         if (is_playing())
@@ -1246,6 +1370,8 @@ static void on_command(UINT id)
 
 static void on_graph_event()
 {
+    if (g_rateThread)
+        return; // handled once the speed change is done (rate_done)
     long code;
     LONG_PTR p1, p2;
     while (g_events && g_events->GetEvent(&code, &p1, &p2, 0) == S_OK)
@@ -1406,6 +1532,10 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DUSK_OPENDONE:
         if (!g_opening.empty())
             finish_open((HRESULT)wp);
+        return 0;
+    case WM_DUSK_RATEDONE:
+        rate_done((HRESULT)wp, (double)lp / 1000.0);
+        update_ui();
         return 0;
     case WM_DUSK_STEPDONE:
         step_done();
