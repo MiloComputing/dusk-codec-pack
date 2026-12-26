@@ -29,6 +29,10 @@ class CDuskRenderer : public CBaseVideoRenderer
     // on screen has been drawn. (Windows' frame stepping needs a renderer
     // that supports it, which a CBaseVideoRenderer does not.)
     DWORD LastFrameTick() { return m_lastFrameTick; } // GetTickCount of the last frame drawn
+    // Media time of the frame on screen, if one was drawn since the last
+    // seek. On a slow machine this can differ a lot from the graph's clock
+    // position, which follows the sound renderer.
+    BOOL PicturePos(LONGLONG *pos);
     void BeginStep();
     void CancelStep();
 
@@ -52,6 +56,8 @@ class CDuskRenderer : public CBaseVideoRenderer
     DWORD m_frameSize;
     BOOL m_haveFrame;
     volatile DWORD m_lastFrameTick;
+    LONGLONG m_mediaPos;
+    BOOL m_posValid;
     BOOL m_stepping;
     BOOL m_skipFirst; // after a step: don't show the sample that arrives once paused
     REFERENCE_TIME m_lastStart, m_stepFrom; // start time of the frame on screen

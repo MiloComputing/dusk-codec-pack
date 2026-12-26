@@ -683,6 +683,19 @@ static int g_target;                // 0 stopped (paused at 0:00), 1 playing, 2 
 static double g_rateWanted = 1.0;
 static LONGLONG g_lastPos;          // last position read, or the last seek target
 
+// Bring the graph's position to the picture's if they are more than half a
+// second apart (the clock ran ahead of a picture that couldn't keep up, or
+// behind it with slow sound). Called while paused.
+static void sync_to_picture()
+{
+    LONGLONG pic, fgm = 0;
+    if (!g_renderer || !g_renderer->PicturePos(&pic))
+        return;
+    g_seeking->GetCurrentPosition(&fgm);
+    if (pic - fgm > 5000000 || fgm - pic > 5000000)
+        g_seeking->SetPositions(&pic, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
+}
+
 static void graph_exec(const GraphCmd &c)
 {
     OAFilterState st = State_Stopped;
@@ -690,8 +703,17 @@ static void graph_exec(const GraphCmd &c)
         return;
     switch (c.op)
     {
-    case G_RUN: g_control->Run(); break;
-    case G_PAUSE: g_control->Pause(); break;
+    case G_RUN:
+        g_control->GetState(0, &st);
+        if (st == State_Paused)
+            sync_to_picture(); // resume where the picture is, not where the clock got to
+        g_control->Run();
+        break;
+    case G_PAUSE:
+        g_control->Pause();
+        g_control->GetState(30000, &st);
+        sync_to_picture(); // keep the picture that was on screen
+        break;
     case G_SEEK: {
         LONGLONG t = c.t;
         g_seeking->SetPositions(&t, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
@@ -705,7 +727,11 @@ static void graph_exec(const GraphCmd &c)
             g_control->Pause();
             g_control->GetState(30000, &st);
         }
+        LONGLONG pic;
+        BOOL havePic = g_renderer && g_renderer->PicturePos(&pic);
         HRESULT hr = g_seeking->SetRate(c.rate);
+        if (havePic) // continue from the picture, not from where the clock ran to
+            g_seeking->SetPositions(&pic, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
         if (running)
             g_control->Run();
         PostMessageA(g_main, WM_DUSK_RATEDONE, (WPARAM)hr, (LPARAM)(c.rate * 1000 + 0.5));
@@ -1154,6 +1180,14 @@ static void update_ui()
     }
     if (g_seeking)
         g_seeking->GetCurrentPosition(&cur);
+    LONGLONG clock = cur, pic;
+    // show where the picture is: on a slow machine the graph's clock follows
+    // the sound and can be seconds away from the picture
+    if (g_renderer && g_renderer->PicturePos(&pic))
+        cur = pic;
+    // the container's duration can be a little longer than the last sample
+    BOOL clockAtEnd = g_duration > 0 && clock >= g_duration - 5000000;
+    BOOL picAtEnd = g_duration > 0 && cur >= g_duration - 5000000;
     g_lastPos = cur;
     if (g_starting && g_startPos < 0)
         g_startPos = cur;
@@ -1166,13 +1200,13 @@ static void update_ui()
     if (g_videoEOS && !g_ended)
     {
         // at another speed, wait for the clock: the renderers' timing differs
-        if ((g_rate == 1.0 && ++g_eosTicks >= 8) || (g_duration > 0 && cur >= g_duration))
+        if ((g_rate == 1.0 && ++g_eosTicks >= 8) || picAtEnd || clockAtEnd)
             end_of_file();
     }
     // The clock has reached the end but no renderer has finished: on a slow
     // machine the splitter can be held up by the sound renderer, so the
     // last frames come late or never. End two seconds after the clock does.
-    if (!g_ended && s == State_Running && g_duration > 0 && cur >= g_duration &&
+    if (!g_ended && s == State_Running && clockAtEnd &&
         (!g_renderer || GetTickCount() - g_renderer->LastFrameTick() > 2000))
     {
         if (++g_endTicks >= 8)
