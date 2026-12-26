@@ -324,5 +324,134 @@ def main():
     print('done')
 
 
+# ---- Dusk's own identity (v2): plum, amber and cream; lowercase wordmark ----
+
+PLUM = (36, 22, 50)
+PLUM2 = (58, 36, 80)
+CREAM = (251, 244, 234)
+AMBER = (240, 160, 64)
+
+
+def dusk_wordmark(out, bg=PLUM):
+    im = Image.new('RGB', (330, 56), bg)
+    d = ImageDraw.Draw(im)
+    sun = logo(44)
+    im.paste(sun, (4, 6), sun)
+    d.text((58, 2), 'dusk', font=font(BOLD, 38), fill=CREAM)
+    w = d.textlength('dusk', font=font(BOLD, 38))
+    d.text((58 + w + 8, 24), 'codec pack', font=font(BOOK, 16), fill=AMBER)
+    im.save(out)
+
+
+def dusk_hero(out, shot):
+    """Home page band: the sunset, the formats, and Dusk Player at work."""
+    w, h = 760, 190
+    im = sunset_panel(w, h, 150, 400, 52, 31)
+    d = ImageDraw.Draw(im)
+    text_shadow(d, (24, 22), 'Modern video and audio', font(BOLD, 24), CREAM)
+    text_shadow(d, (24, 52), 'for Windows 98 and Me', font(BOLD, 24), CREAM)
+    text_shadow(d, (26, 92), 'AV1  HEVC  VP9  H.264  Opus  AAC  FLAC', font(BOLD, 12), (255, 214, 150))
+    text_shadow(d, (26, 112), 'in Matroska, WebM and MP4, for any DirectShow player', font(BOOK, 11), (236, 222, 240))
+    if shot and os.path.exists(shot):
+        s = Image.open(shot).convert('RGB')
+        s.thumbnail((300, 160))
+        x, y = w - s.size[0] - 22, (h - s.size[1]) // 2 - 4
+        d.rectangle((x - 3, y - 3, x + s.size[0] + 2, y + s.size[1] + 2), fill=(12, 6, 20))
+        im.paste(s, (x, y))
+    im.save(out)
+
+
+def dusk_action(out, line1, line2):
+    """The amber button in the right-hand rail."""
+    w, h = 180, 46
+    im = Image.new('RGB', (w, h))
+    d = ImageDraw.Draw(im)
+    for y in range(h):
+        d.line([(0, y), (w, y)], fill=lerp((252, 190, 96), (226, 120, 52), y / (h - 1)))
+    d.rectangle((0, 0, w - 1, h - 1), outline=(140, 64, 24))
+    d.line([(1, 1), (w - 2, 1)], fill=(255, 226, 170))
+    sun = logo(30)
+    im.paste(sun, (8, 8), sun)
+    d.text((46, 6), line1, font=font(BOLD, 14), fill=PLUM)
+    d.text((46, 26), line2, font=font(BOOK, 10), fill=(70, 30, 40))
+    im.save(out)
+
+
+# ---- Milo Software's own identity: slate and teal, a plain "m" mark ----
+
+TEAL = (36, 122, 132)
+SLATE = (47, 62, 70)
+
+
+def milo_m(size, bg=TEAL, fg=(255, 255, 255)):
+    """A rounded teal square with a lowercase m drawn from two arches."""
+    n = size * 8
+    im = Image.new('RGBA', (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    r = n * 0.2
+    d.rounded_rectangle((n * 0.04, n * 0.04, n * 0.96, n * 0.96), radius=r, fill=bg + (255,))
+    t = n * 0.11  # stroke
+    x0, x1, top, bot = n * 0.22, n * 0.78, n * 0.30, n * 0.74
+    mid = (x0 + x1) / 2
+    for a, b in ((x0, mid), (mid, x1)):
+        d.arc((a, top, b + (0 if b == x1 else 0), top + (b - a)), 180, 360, fill=fg + (255,), width=int(t))
+    d.rectangle((x0, top + (mid - x0) / 2, x0 + t, bot), fill=fg + (255,))
+    d.rectangle((mid - t / 2, top + (mid - x0) / 2, mid + t / 2, bot), fill=fg + (255,))
+    d.rectangle((x1 - t, top + (mid - x0) / 2, x1, bot), fill=fg + (255,))
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def milo_logo(out):
+    im = Image.new('RGB', (300, 56), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    m = milo_m(44)
+    im.paste(m, (4, 6), m)
+    d.text((58, 4), 'milo', font=font(BOLD, 34), fill=SLATE)
+    w = d.textlength('milo', font=font(BOLD, 34))
+    d.text((58 + w + 8, 20), 'software', font=font(BOOK, 18), fill=TEAL)
+    im.save(out)
+
+
+def milo_button2(out):
+    im = Image.new('RGB', (88, 31), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, 87, 30), fill=(238, 242, 243))
+    m = milo_m(23)
+    im.paste(m, (4, 4), m)
+    d.fontmode = '1'
+    px_text(d, (32, 5), 'MILO', 10, SLATE, 2)
+    px_text(d, (32, 18), 'SOFTWARE', 7, TEAL, 1, right=85)
+    d.rectangle((0, 0, 87, 30), outline=(120, 134, 140))
+    im.save(out)
+
+
+def main_v2(dusk, milo, shot):
+    for sub in ('images', 'buttons'):
+        os.makedirs(os.path.join(dusk, sub), exist_ok=True)
+        os.makedirs(os.path.join(milo, sub), exist_ok=True)
+    img = lambda *p: os.path.join(dusk, 'images', *p)
+    dusk_wordmark(img('wordmark.png'))
+    dusk_hero(img('hero.png'), shot)
+    dusk_action(img('status.png'), 'In testing', 'release: late January 2027')
+    for s in (16, 24, 32, 48, 64, 128):
+        logo(s).save(img('sun%d.png' % s))
+    btn = lambda n: os.path.join(dusk, 'buttons', n)
+    button('main', btn('dusk-88x31.gif'))
+    button('win9x', btn('dusk-win9x-88x31.gif'))
+    button('plays', btn('dusk-plays-88x31.gif'))
+    button('light', btn('dusk-light-88x31.gif'))
+    button_anim(btn('dusk-anim-88x31.gif'))
+    mini_button(btn('dusk-80x15.gif'), 'DUSK', 'CODECS')
+    mimg = lambda *p: os.path.join(milo, 'images', *p)
+    milo_logo(mimg('logo.png'))
+    for s in (16, 32, 48, 64):
+        milo_m(s).save(mimg('milo%d.png' % s))
+    milo_button2(os.path.join(milo, 'buttons', 'milo-88x31.gif'))
+    print('done (v2)')
+
+
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) > 3:
+        main_v2(sys.argv[1], sys.argv[2], sys.argv[3])
+    else:
+        main()
