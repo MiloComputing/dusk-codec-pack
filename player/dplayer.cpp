@@ -971,6 +971,8 @@ static std::vector<GraphCmd> g_queue;
 static HANDLE g_qevent, g_worker;
 static volatile LONG g_busy;        // queue not empty or a command running
 static std::string g_busyLabel;     // status while busy
+static const char *volatile g_stage = ""; // what the worker is waiting on, for the status bar
+static volatile DWORD g_stageTick;
 static int g_target;                // 0 stopped (paused at 0:00), 1 playing, 2 paused
 static double g_rateWanted = 1.0;
 static LONGLONG g_lastPos;          // last position read, or the last seek target
@@ -1007,6 +1009,12 @@ static void graph_poll()
     g_pollState = st;
     g_pollValid = TRUE;
     LeaveCriticalSection(&g_qlock);
+}
+
+static void stage(const char *what)
+{
+    g_stage = what;
+    g_stageTick = GetTickCount();
 }
 
 static void graph_exec(const GraphCmd &c)
@@ -1049,16 +1057,25 @@ static void graph_exec(const GraphCmd &c)
         BOOL running = st == State_Running;
         if (running)
         {
+            stage("pause");
             g_control->Pause();
+            stage("wait for pause");
             g_control->GetState(30000, &st);
         }
         LONGLONG pic;
         BOOL havePic = g_renderer && g_renderer->PicturePos(&pic);
+        stage("set rate");
         HRESULT hr = g_seeking->SetRate(c.rate);
         if (havePic) // continue from the picture, not from where the clock ran to
+        {
+            stage("seek");
             g_seeking->SetPositions(&pic, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
+        }
         if (running)
+        {
+            stage("run");
             g_control->Run();
+        }
         PostMessageA(g_main, WM_DUSK_RATEDONE, (WPARAM)hr, (LPARAM)(c.rate * 1000 + 0.5));
         break;
     }
@@ -1107,7 +1124,9 @@ static DWORD WINAPI graph_worker(LPVOID)
                 CoUninitialize();
                 return 0;
             }
+            stage("");
             graph_exec(c);
+            stage("");
             g_lastOp = c.op;
             graph_poll();
         }
@@ -1215,14 +1234,14 @@ static void close_media()
         wait_open_thread();
     if (g_control)
         graph_post(G_CLOSE, 0, 1.0, "Closing...");
-    if (!graph_wait_idle(g_closing ? 60000 : INFINITE))
+    if (!graph_wait_idle(g_closing ? 15000 : INFINITE))
         ExitProcess(0); // exiting, and the graph is stuck in a call: don't hang around invisible
     // the worker polls only while g_control is set: stop that before releasing,
     // waiting (answering messages) for a poll that is under way
     DWORD t0 = GetTickCount();
     while (!TryEnterCriticalSection(&g_pollLock))
     {
-        if (g_closing && GetTickCount() - t0 > 60000)
+        if (g_closing && GetTickCount() - t0 > 15000)
             ExitProcess(0);
         MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
         MSG m;
@@ -1542,6 +1561,13 @@ static void update_ui()
             _snprintf(busy, sizeof busy, "%s    x%g", g_busyLabel.c_str(), g_rateWanted);
         else
             _snprintf(busy, sizeof busy, "%s", g_busyLabel.c_str());
+        // a step that takes long names what Windows is doing (for the tests)
+        const char *stg = g_stage;
+        if (stg && *stg && GetTickCount() - g_stageTick > 15000)
+        {
+            size_t n = strlen(busy);
+            _snprintf(busy + n, sizeof busy - n, " (%s %lus)", stg, (GetTickCount() - g_stageTick) / 1000);
+        }
         busy[sizeof busy - 1] = 0;
         set_status(busy);
         return;
@@ -2158,9 +2184,13 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
         {
             // We were started by the user (Explorer), so we may bring the
             // running player to the front; it may not do that itself on 98/Me.
-            if (IsIconic(other))
-                ShowWindow(other, SW_RESTORE);
-            SetForegroundWindow(other);
+            // (a player that is still closing is hidden: leave the focus to us)
+            if (IsWindowVisible(other))
+            {
+                if (IsIconic(other))
+                    ShowWindow(other, SW_RESTORE);
+                SetForegroundWindow(other);
+            }
             COPYDATASTRUCT cd;
             cd.dwData = 0x44555348;
             cd.cbData = (DWORD)arg.size() + 1;
@@ -2241,6 +2271,15 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
         AppendMenuA(g_popup, MF_STRING, ID_VIEW_OPTIONS, "&Options...\tO");
         AppendMenuA(g_popup, MF_SEPARATOR, 0, NULL);
         AppendMenuA(g_popup, MF_STRING, ID_FILE_EXIT, "E&xit\tAlt+X");
+    }
+    if (g_winX == CW_USEDEFAULT)
+    {
+        // no saved place: centre on the work area, as MPC-HC does (Windows'
+        // default put the first window at 0,0 over the desktop icons)
+        RECT work;
+        SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+        g_winX = work.left + (work.right - work.left - 480) / 2;
+        g_winY = work.top + (work.bottom - work.top - 400) / 2;
     }
     CreateWindowExA(WS_EX_ACCEPTFILES, "DuskPlayer", APPNAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, g_winX,
                     g_winY, 480, 400, NULL, g_menu, hi, NULL);

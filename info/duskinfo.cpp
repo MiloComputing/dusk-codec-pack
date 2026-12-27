@@ -478,7 +478,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     wc.lpszMenuName = MAKEINTRESOURCEA(IDR_MENU);
     wc.lpszClassName = "DuskInfo";
     RegisterClassA(&wc);
-    g_main = CreateWindowA("DuskInfo", APPNAME, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 620, 480, NULL,
+    RECT work;
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0); // centred, not at 0,0 over the desktop icons
+    int wx = work.left + (work.right - work.left - 620) / 2, wy = work.top + (work.bottom - work.top - 480) / 2;
+    g_main = CreateWindowA("DuskInfo", APPNAME, WS_OVERLAPPEDWINDOW, wx < 0 ? 0 : wx, wy < 0 ? 0 : wy, 620, 480, NULL,
                            NULL, hi, NULL);
     ShowWindow(g_main, show);
     UpdateWindow(g_main);
