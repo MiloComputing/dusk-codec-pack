@@ -66,6 +66,7 @@ static std::string g_opening;
 // end of file: Windows' EC_COMPLETE waits for every renderer, and a slow
 // sound path can deliver it long after the picture has ended
 static BOOL g_videoEOS, g_ended;
+static LONGLONG g_endPos; // the time shown once finished
 static int g_eosTicks;
 static BOOL g_closing;
 static int g_endTicks;    // UI ticks with the clock at the end and no end notice
@@ -685,9 +686,10 @@ static char g_timeText[64];
 
 static void set_status_time(const char *text)
 {
+    if (!strcmp(text, g_timeText))
+        return; // unchanged: no repaint (a repaint was caught half done in run 23)
     lstrcpynA(g_timeText, text, sizeof g_timeText);
     SendMessageA(g_status, SB_SETTEXTA, 1 | SBT_OWNERDRAW, (LPARAM)g_timeText);
-    InvalidateRect(g_status, NULL, FALSE);
 }
 
 // ---- toolbar (MPC-HC's buttons and default layout) ----
@@ -1293,6 +1295,8 @@ static void play()
     if (g_renderer)
         g_renderer->CancelStep();
     g_stoppedUI = FALSE;
+    g_videoEOS = FALSE; // the worker seeks to the picture: the stream starts again
+    g_eosTicks = g_endTicks = 0;
     g_starting = TRUE;
     g_startPos = -1; // read when the worker is idle again
     g_startTick = GetTickCount();
@@ -1523,6 +1527,7 @@ static void end_of_file()
     set_play_state(2);
     apply_ontop(FALSE);
     g_ended = TRUE;
+    g_endPos = g_lastPos;
 }
 
 static void update_ui()
@@ -1556,6 +1561,10 @@ static void update_ui()
     if (g_renderer && g_renderer->PicturePos(&pic))
         cur = pic;
     // the container's duration can be a little longer than the last sample
+    // finished: keep showing where it ended (in run 23 a late position from the
+    // sound renderer pulled the time back to 00:00:10 after 00:00:14)
+    if (g_ended)
+        cur = g_endPos;
     BOOL clockAtEnd = g_duration > 0 && clock >= g_duration - 5000000;
     BOOL picAtEnd = g_duration > 0 && cur >= g_duration - 5000000;
     g_lastPos = cur;
@@ -1567,7 +1576,7 @@ static void update_ui()
     // The video stream has ended: finish once no frame has been drawn for
     // 2 s (the last late frames may still be on their way), or when the
     // picture is at the end.
-    if (g_videoEOS && !g_ended)
+    if (g_videoEOS && !g_ended && g_target == 1 && s == State_Running)
     {
         if (picAtEnd || !g_renderer || GetTickCount() - g_renderer->LastFrameTick() > 2000)
             end_of_file();
@@ -2240,6 +2249,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     apply_ontop(FALSE);
     ShowWindow(g_main, show);
     UpdateWindow(g_main);
+    SetForegroundWindow(g_main); // started from the Run box it sometimes came up inactive
 
     if (!arg.empty())
         open_media(arg);
