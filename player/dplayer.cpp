@@ -1193,14 +1193,24 @@ static void graph_start()
     g_worker = CreateThread(NULL, 0, graph_worker, NULL, 0, &id);
 }
 
-static void graph_stop()
+static BOOL graph_stop()
 {
     graph_post(G_QUIT);
+    BOOL ok = TRUE;
     if (g_worker)
     {
-        WaitForSingleObject(g_worker, 10000);
+        ok = WaitForSingleObject(g_worker, 10000) == WAIT_OBJECT_0;
         CloseHandle(g_worker);
     }
+    return ok;
+}
+
+// Leave at once. Not ExitProcess: that runs every DLL's detach code in this
+// thread, and with the graph stuck in another thread one of them waited
+// forever (run 25: a DPLAYER.EXE with one thread left for 9 minutes).
+static void quit_now()
+{
+    TerminateProcess(GetCurrentProcess(), 0);
 }
 
 static void wait_open_thread()
@@ -1235,14 +1245,14 @@ static void close_media()
     if (g_control)
         graph_post(G_CLOSE, 0, 1.0, "Closing...");
     if (!graph_wait_idle(g_closing ? 15000 : INFINITE))
-        ExitProcess(0); // exiting, and the graph is stuck in a call: don't hang around invisible
+        quit_now(); // exiting, and the graph is stuck in a call: don't hang around invisible
     // the worker polls only while g_control is set: stop that before releasing,
     // waiting (answering messages) for a poll that is under way
     DWORD t0 = GetTickCount();
     while (!TryEnterCriticalSection(&g_pollLock))
     {
         if (g_closing && GetTickCount() - t0 > 15000)
-            ExitProcess(0);
+            quit_now();
         MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
         MSG m;
         while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
@@ -1524,6 +1534,11 @@ static void frame_step()
 
 static void step_done()
 {
+    // a step has shown its frame: pause, unless Play was pressed after the
+    // step was asked for (run 25: Space queued behind three steps ended up
+    // paused, because the steps' pauses came after it)
+    if (g_target == 1)
+        return;
     graph_post(G_PAUSE, 0, 1.0, "Stepping...");
     g_target = 2;
     set_play_state(2);
@@ -2303,7 +2318,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
             DispatchMessageA(&m);
         }
     }
-    graph_stop();
+    if (!graph_stop())
+        TerminateProcess(GetCurrentProcess(), 0); // the worker is stuck in the graph: see quit_now
     CoUninitialize();
     return 0;
 }
