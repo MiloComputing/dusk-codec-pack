@@ -979,6 +979,7 @@ static LONGLONG g_lastPos;          // last position read, or the last seek targ
 static BOOL g_seekPending;          // "Seeking..." until a frame from the new place is drawn
 static LONG g_seekFlushBase;
 static DWORD g_seekTick;
+static LONGLONG g_seekTarget;
 // The worker also reads the graph's position and state four times a second
 // and leaves them here; the window never calls the graph for them. (In run
 // 20 such a call from the window's thread blocked for up to 28 s near the
@@ -1218,8 +1219,11 @@ static void wait_open_thread()
     // let RenderFile give up, then wait for the worker, still answering messages
     if (g_graph)
         g_graph->Abort();
-    while (g_openThread && MsgWaitForMultipleObjects(1, &g_openThread, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
+    DWORD t0 = GetTickCount();
+    while (g_openThread && MsgWaitForMultipleObjects(1, &g_openThread, FALSE, 250, QS_ALLINPUT) != WAIT_OBJECT_0)
     {
+        if (g_closing && GetTickCount() - t0 > 15000)
+            quit_now(); // closing while a slow open is under way (run 26: 35-41 s)
         MSG m;
         while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
         {
@@ -1460,6 +1464,7 @@ static void seek_to(LONGLONG t)
     if (g_renderer)
     {
         g_seekPending = TRUE;
+        g_seekTarget = t;
         g_seekFlushBase = g_renderer->Flushes();
         g_seekTick = GetTickCount();
     }
@@ -1606,6 +1611,8 @@ static void update_ui()
     // sound renderer pulled the time back to 00:00:10 after 00:00:14)
     if (g_ended)
         cur = g_endPos;
+    else if (g_seekPending)
+        cur = g_seekTarget; // until the new picture comes (run 26: the clock ran on, then jumped back)
     BOOL clockAtEnd = g_duration > 0 && clock >= g_duration - 5000000;
     BOOL picAtEnd = g_duration > 0 && cur >= g_duration - 5000000;
     g_lastPos = cur;
@@ -2318,8 +2325,10 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
             DispatchMessageA(&m);
         }
     }
-    if (!graph_stop())
-        TerminateProcess(GetCurrentProcess(), 0); // the worker is stuck in the graph: see quit_now
-    CoUninitialize();
+    graph_stop();
+    // Settings are saved and the graph is released. End here rather than
+    // returning: the DLLs' detach code at exit took up to 53 s in run 26
+    // (one thread left in DPLAYER.EXE), and once waited forever (run 25).
+    quit_now();
     return 0;
 }
