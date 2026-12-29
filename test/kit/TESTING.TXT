@@ -1,11 +1,30 @@
-Dusk Codec Pack 0.1.27 - test kit for the Windows Me VM (thirtieth run)
-==========================================================================
+Dusk Codec Pack 0.1.28 - test kit (thirty-second run: Me and 98 SE)
+======================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
-the w9xcompat layer from Darkside. This is the thirtieth test, with
-SETUP.EXE 0.1.27. Do not push, release or publish anything. Keep "Turn off
-monitor" at Never and Automatic Updates off. Only Dusk Player changed; FMT2\
-is new (formats never tested before).
+the w9xcompat layer from Darkside. Do not push, release or publish
+anything. Keep "Turn off monitor" at Never and Automatic Updates off. Only
+Dusk Audio changed.
+
+Thirty-first run (0.1.27 on Windows 98 SE, first 98 SE run)
+-----------------------------------------------------------
+98 SE + DirectX 9.0c VM, SB16 sound (98 SE has no ES1370 driver), no WMP.
+Everything passed (install without unicows, 21 DSTEST clips identical to
+Me, GPROBE RGB555 direct, Tweak, Info, Player, MP6.4) except 5.1 audio:
+RenderFile AC3_51.MKV = VFW_E_UNSUPPORTED_STREAM, because Dusk Audio
+offered only 6-channel types and the SB16 driver is stereo-only.
+
+Thirty-second run (0.1.28)
+--------------------------
+Change: for more than two channels Dusk Audio also offers 16-bit stereo,
+after all its multichannel types. A renderer that accepts 5.1 still gets
+5.1; a stereo-only one connects as stereo and Dusk Audio mixes down to it.
+
+Steps:
+1. 98 SE VM: GPROBE FMT2\AC3_51.MKV connects to DirectSound; Dusk Player
+   plays it to the end. DTS.MKV, EAC3.MKV unchanged.
+2. Me VM: GPROBE AC3_51.MKV still connects 6 channels (the ES1370 takes
+   5.1); DSTEST on all clips as run 30.
 
 Thirtieth run (0.1.27)
 ----------------------

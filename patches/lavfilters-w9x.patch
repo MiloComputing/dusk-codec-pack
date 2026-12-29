@@ -432,7 +432,7 @@ index 0afa2600..1694147a 100644
          rtStop += rtDelay;
      }
 diff --git a/decoder/LAVAudio/LAVAudio.cpp b/decoder/LAVAudio/LAVAudio.cpp
-index 6ccaadc7..95e22b6a 100644
+index 6ccaadc7..684fcd68 100644
 --- a/decoder/LAVAudio/LAVAudio.cpp
 +++ b/decoder/LAVAudio/LAVAudio.cpp
 @@ -128,7 +128,7 @@ STDMETHODIMP CLAVAudio::CreateTrayIcon()
@@ -489,7 +489,32 @@ index 6ccaadc7..95e22b6a 100644
      for (UINT i = 0; i < sudPinTypesInCount; i++)
      {
          if (*sudPinTypesIn[i].clsMajorType == mtIn->majortype && *sudPinTypesIn[i].clsMinorType == mtIn->subtype &&
-@@ -1671,7 +1693,7 @@ HRESULT CLAVAudio::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
+@@ -1110,6 +1132,24 @@ HRESULT CLAVAudio::GetMediaType(int iPosition, CMediaType *pMediaType)
+     // 2: alternate channel layout/count (5.1 back, or downmix to 8 channel)
+     // 3: alternate channel layout, 16-bit
+ 
++#ifdef DUSK_W9X
++    // Last offer for more than two channels: 16-bit stereo. A Windows 9x sound
++    // driver without multichannel support (98 SE's Sound Blaster 16 driver,
++    // run 31) refuses every 5.1 type, and RenderFile failed with
++    // VFW_E_UNSUPPORTED_STREAM. Connected as stereo, the delivery code below
++    // keeps the connected layout and mixes down to it (m_chOverrideMixer).
++    {
++        int nNative = (dwChannelMask == AV_CH_LAYOUT_5POINT1 || nChannels > 8) ? 4 : 2;
++        if (nChannels > 2 && iPosition == nNative)
++        {
++            *pMediaType = CreateMediaType(SampleFormat_16, nSamplesPerSec, 2, AV_CH_LAYOUT_STEREO, 16);
++            return S_OK;
++        }
++        if (iPosition >= nNative)
++            return VFW_S_NO_MORE_ITEMS;
++    }
++#endif
++
+     // map to legacy 5.1 if user requested
+     if (dwChannelMask == AV_CH_LAYOUT_5POINT1 && m_settings.Output51Legacy)
+         dwChannelMask = AV_CH_LAYOUT_5POINT1_BACK;
+@@ -1671,7 +1711,7 @@ HRESULT CLAVAudio::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
          m_bDVDPlayback = (pmt->majortype == MEDIATYPE_DVD_ENCRYPTED_PACK || pmt->majortype == MEDIATYPE_MPEG2_PACK ||
                            pmt->majortype == MEDIATYPE_MPEG2_PES);
      }
@@ -498,7 +523,7 @@ index 6ccaadc7..95e22b6a 100644
  }
  
  HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
-@@ -1684,8 +1706,11 @@ HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1684,8 +1724,11 @@ HRESULT CLAVAudio::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
  
          // TODO: Check if the upstream source filter is LAVFSplitter, and store that somewhere
          // Validate that this is called before any media type negotiation
@@ -511,7 +536,7 @@ index 6ccaadc7..95e22b6a 100644
  }
  
  HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
-@@ -1714,7 +1739,7 @@ HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
+@@ -1714,7 +1757,7 @@ HRESULT CLAVAudio::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
                  BitstreamFallbackToPCM();
          }
      }
@@ -520,7 +545,7 @@ index 6ccaadc7..95e22b6a 100644
  }
  
  HRESULT CLAVAudio::EndOfStream()
-@@ -1727,7 +1752,7 @@ HRESULT CLAVAudio::EndOfStream()
+@@ -1727,7 +1770,7 @@ HRESULT CLAVAudio::EndOfStream()
      ProcessBuffer(nullptr, TRUE);
  
      FlushOutput(TRUE);
@@ -529,7 +554,7 @@ index 6ccaadc7..95e22b6a 100644
  }
  
  HRESULT CLAVAudio::PerformFlush()
-@@ -1756,7 +1781,7 @@ HRESULT CLAVAudio::BeginFlush()
+@@ -1756,7 +1799,7 @@ HRESULT CLAVAudio::BeginFlush()
  {
      DbgLog((LOG_TRACE, 10, L"CLAVAudio::BeginFlush()"));
      m_bFlushing = TRUE;
@@ -538,7 +563,7 @@ index 6ccaadc7..95e22b6a 100644
  }
  
  HRESULT CLAVAudio::EndFlush()
-@@ -1767,7 +1792,7 @@ HRESULT CLAVAudio::EndFlush()
+@@ -1767,7 +1810,7 @@ HRESULT CLAVAudio::EndFlush()
      if (m_bDVDPlayback)
          PerformFlush();
  
@@ -547,7 +572,7 @@ index 6ccaadc7..95e22b6a 100644
      m_bFlushing = FALSE;
      return hr;
  }
-@@ -1783,7 +1808,7 @@ HRESULT CLAVAudio::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
+@@ -1783,7 +1826,7 @@ HRESULT CLAVAudio::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
          m_dRate = dRate;
      else
          m_dRate = 1.0;
@@ -556,7 +581,7 @@ index 6ccaadc7..95e22b6a 100644
  }
  
  HRESULT CLAVAudio::FlushDecoder()
-@@ -2861,7 +2886,7 @@ HRESULT CLAVAudio::Deliver(BufferDetails &buffer)
+@@ -2861,7 +2904,7 @@ HRESULT CLAVAudio::Deliver(BufferDetails &buffer)
  
      if (m_settings.AudioDelayEnabled)
      {
@@ -565,7 +590,7 @@ index 6ccaadc7..95e22b6a 100644
          rtStart += rtDelay;
          rtStop += rtDelay;
      }
-@@ -2894,5 +2919,5 @@ HRESULT CLAVAudio::BreakConnect(PIN_DIRECTION dir)
+@@ -2894,5 +2937,5 @@ HRESULT CLAVAudio::BreakConnect(PIN_DIRECTION dir)
      {
          ffmpeg_shutdown();
      }
