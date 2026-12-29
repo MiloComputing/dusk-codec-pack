@@ -4,7 +4,7 @@ set -e
 . "$(dirname "$0")/env.sh"
 cd $DUSK/lavfilters/ffmpeg
 # From the offline source tarball (no FFmpeg history): keep the version string git would give
-[ -f .dusk_revision ] && export revision=$(cat .dusk_revision)
+[ -f .dusk_revision ] && export REVISION=$(cat .dusk_revision)
 OPTIONS="
   --enable-cross-compile --target-os=mingw32 --arch=x86 --cpu=pentium3
   --cross-prefix=i686-w64-mingw32- --cc=dusk-gcc --cxx=dusk-g++ --pkg-config=pkg-config

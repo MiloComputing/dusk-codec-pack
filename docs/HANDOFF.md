@@ -81,7 +81,12 @@ On Ubuntu 24.04 (any recent Debian/Ubuntu should do):
 Without `DUSK_SOURCES`, `bootstrap.sh` clones from GitHub and from
 gitea.1f0.de (LAV's FFmpeg and libbluray). Use the tarball if that host is
 not on your network allowlist. The tarball path was tested from a clean
-clone in this session and gave the same binaries.
+clone in this session: the filters, Dusk Player, Tweak and Info came out
+with the same code as 0.1.25. The FFmpeg DLLs differ slightly: 0.1.25's
+were linked on 23 December against an older w9xcompat, and a rebuild
+links today's (which adds lazy CompareStringOrdinal, FindFirstFileExW and
+GetFinalPathNameByHandleW thunks, all with fallbacks or stubs). The import
+check is clean. Your first kit from your own build tests that.
 
 Tools used: GCC 13 posix i686 MinGW (the `-posix` variant is required; the
 `toolchain/dusk-gcc` and `dusk-g++` wrappers call it), NASM 2.16, meson 1.3,
