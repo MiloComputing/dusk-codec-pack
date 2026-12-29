@@ -284,9 +284,11 @@ void CSubTrack::AddEvent(SubEvent &e, const std::string &raw, BOOL srt)
                         e.posY = y;
                     }
                 }
-                else if (t[0] == 'b' && (t[1] >= '0' && t[1] <= '9'))
+                // bold and italic for the whole line: only from tags before
+                // its text ("{\\i1}text{\\i0}" is italic, the \\i0 just closes it)
+                else if (t[0] == 'b' && (t[1] >= '0' && t[1] <= '9') && out.empty())
                     e.bold = atoi(t + 1) != 0 ? 1 : 0;
-                else if (t[0] == 'i' && (t[1] == '0' || t[1] == '1'))
+                else if (t[0] == 'i' && (t[1] == '0' || t[1] == '1') && out.empty())
                     e.italic = t[1] == '1';
                 else if (t[0] == 'p' && t[1] >= '1' && t[1] <= '9')
                     drawing = TRUE; // a vector drawing: nothing to show with GDI text
@@ -316,9 +318,9 @@ void CSubTrack::AddEvent(SubEvent &e, const std::string &raw, BOOL srt)
             if (end != std::string::npos)
             {
                 std::string tag = lower(raw.substr(i + 1, end - i - 1));
-                if (tag == "i")
+                if (tag == "i" && out.empty())
                     e.italic = 1;
-                else if (tag == "b")
+                else if (tag == "b" && out.empty())
                     e.bold = 1;
                 if (tag == "i" || tag == "/i" || tag == "b" || tag == "/b" || tag == "u" || tag == "/u" ||
                     tag.compare(0, 4, "font") == 0 || tag == "/font")
@@ -446,7 +448,10 @@ void CSubTrack::ParseLine(const std::string &l, int &section, std::vector<std::s
 void CSubTrack::SetHeader(const char *text, size_t len)
 {
     CAutoLock l(&m_lock);
-    m_styles.assign(1, default_style());
+    // the script's styles only: events in the same text (a file) refer to
+    // them by index as they are read (run 36: with Dusk's own "Default" in
+    // front and removed afterwards, every style was off by one)
+    m_styles.clear();
     m_events.clear();
     m_playX = m_playY = 0;
     m_ssa = FALSE;
@@ -473,8 +478,8 @@ void CSubTrack::SetHeader(const char *text, size_t len)
         m_playY = m_playX == 1280 ? 1024 : m_playX * 3 / 4;
     else if (m_playX <= 0)
         m_playX = m_playY == 1024 ? 1280 : m_playY * 4 / 3;
-    if (m_styles.size() > 1)
-        m_styles.erase(m_styles.begin()); // the script's own "Default" replaces Dusk's
+    if (m_styles.empty())
+        m_styles.push_back(default_style());
 }
 
 BOOL CSubTrack::LoadFile(const char *path)
@@ -661,6 +666,8 @@ void CSubTrack::Draw(HDC hdc, const RECT &dst, REFERENCE_TIME t)
         const SubEvent &e = m_events[i];
         if (t >= e.stop)
             continue;
+        if (m_styles.empty())
+            break;
         const SubStyle &st = m_styles[e.style >= 0 && e.style < (int)m_styles.size() ? e.style : 0];
         int px = (int)(st.size * sy + 0.5);
         if (px < 8)
@@ -785,7 +792,10 @@ STDMETHODIMP CSubPin::Receive(IMediaSample *s)
     if (hr != S_OK)
         return hr;
     // another track chosen: the type comes with the sample
-    if ((m_SampleProps.dwSampleFlags & AM_SAMPLE_TYPECHANGED) && m_SampleProps.pMediaType)
+    // (the same type again, as some splitters send after a seek, keeps the
+    // lines already collected)
+    if ((m_SampleProps.dwSampleFlags & AM_SAMPLE_TYPECHANGED) && m_SampleProps.pMediaType &&
+        !(m_mt == *(CMediaType *)m_SampleProps.pMediaType))
     {
         SetMediaType((CMediaType *)m_SampleProps.pMediaType);
     }

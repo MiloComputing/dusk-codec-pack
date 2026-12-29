@@ -1,56 +1,52 @@
-Dusk Codec Pack 0.1.30 - test kit (thirty-fifth run: Dusk Player playlist,
-favorites, remembered positions, Options, Dusk Info folders)
+Dusk Codec Pack 0.1.31 - test kit (thirty-sixth run: subtitles in Dusk
+Player)
 ==========================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
 the w9xcompat layer from Darkside. Do not push, release or publish
 anything. Keep "Turn off monitor" at Never and Automatic Updates off. Only
-Dusk Player and Dusk Info changed (and the installer adds "Dusk Info" to
-folders' right-click menu).
+Dusk Player changed.
 
-Thirty-fifth run (0.1.30)
+Thirty-sixth run (0.1.31)
 -------------------------
-New in Dusk Player (roadmap step 1, MPC-HC's behaviour):
-- Remember file position: a file closed part-way (not in its first or
-  last 5 s) reopens where it was left. Last 20 files, in the registry
-  (HKCU\Software\Dusk\Player, Pos0..Pos19). Played to the end: forgotten.
-- Favorites menu: Add to Favorites... (name, "Remember position"),
-  Organize Favorites... (Delete, Move Up, Move Down), and the list; a
-  favorite opens at its saved position.
-- Playlist bar, View > Playlist (Ctrl+7), above the status bar: opening a
-  file replaces the playlist with it; opening a .m3u/.pls (or dropping
-  several files) fills it. Double-click or Enter plays an entry, Del
-  removes; right-click: Play, Add File..., Remove, Clear, Open Playlist...,
-  Save Playlist... (.m3u or .pls). At the end of a file the next entry
-  plays; Page Down / Page Up move in the playlist when it has more than
-  one entry (else, as before, the next file in the folder). A folder
-  (command line or drop) opens as a playlist of its media files.
-- Options (O, or View > Options...): MPC-HC's tree. Player (same player
-  for each file, keep history, remember file position, always on top),
-  Formats (file types opened by double-click; a cleared type goes back to
-  its previous program, as Dusk Tweak's Undo), Keys (read-only list),
-  Playback (volume, auto-zoom), Output (audio renderer), Internal Filters
-  (opens Dusk Tweak). Settings are saved at once.
-Dusk Info: File > Open Folder... (Ctrl+F), a folder dropped on it, or
-"Dusk Info" on a folder's right-click menu: every media file in the
-folder and the folders under it, in Easy, Text and Tree views.
+New in Dusk Player (roadmap step 2): subtitles, drawn over the picture by
+Dusk's GDI renderer (no libass).
+- From a file next to the video: name.srt, name.ass, name.ssa, or
+  name.<anything>.srt; or File > Load Subtitle... (Ctrl+L); or a .srt
+  dropped on the window while a video plays.
+- From the file: Dusk Splitter's subtitle tracks (Matroska SRT and ASS,
+  MP4 text). The splitter's default or forced track is shown at once.
+- SRT tags <i> and <b> (for the whole line); ASS styles: font, size,
+  bold, italic, colour, outline, shadow, alignment, margins, PlayRes;
+  override tags \an, \a, \pos, \b, \i (at the start of a line), \N.
+  Vector drawings (\p1) are skipped.
+- Play > Subtitle Track: Enabled (W), the tracks, Delay -/+500 ms (F1/F2).
+  S / Shift+S: next / previous track. MPC-HC's keys.
+Clips (SUBS\, tools/make_subs.sh): the time is burned in at the top left.
+  SUBTEST.MKV  ASS track (default) + SRT track. ASS lines 1-4, 5-8 (and a
+               yellow top line), 9-12 (two lines), 13-16 (bold green
+               Times), 17-19.5 s (top right). SRT track 3-6, 11-15 s.
+  EXT.MP4      with EXT.SRT: 2-5, 6-9 (italic), 10-13 (two lines),
+               14-18 s (bold).
+  EXTASS.MP4   with EXTASS.ASS (the same lines as SUBTEST's ASS track).
+  MOVTEXT.MP4  MP4 text track: 3-6, 11-15 s.
+Steps (98 SE, then Me; 16-bit, then 98 SE at 24-bit):
+1. SUBTEST.MKV: each line appears and goes at its times against the
+   burned-in time; styles as listed.
+2. Pause on a line: it stays. Seek (Left/Right) while paused and playing:
+   the line for the new time.
+3. S: the SRT track; the menu shows both tracks with the SRT one ticked.
+4. EXT.MP4 and EXTASS.MP4: the file next to the video is used.
+5. F2 twice: "Subtitle delay: +1000 ms", lines 1 s later. W: off and on.
+6. MOVTEXT.MP4: MP4 text lines.
 
-Steps (98 SE + WMP 7.1 VM, 800x600 16-bit; then the Me VM):
-1. Open SHOW\DUSK_H264.MP4, play to about 6 s, Alt+X; open it again: it
-   starts at about 6 s. Play it to the end, Alt+X, open again: from 0.
-2. Favorites: add one at about 5 s, open another file, choose the
-   favorite: it opens at about 5 s. Organize opens and lists it.
-3. Playlist: open D:\TEST.M3U (three entries, one relative): it plays
-   the first; Ctrl+7 shows the bar; Page Down goes to the next; the 2 s
-   clip ends and the third starts. Save it as .pls, open that: same three.
-4. Restart Dusk Player: playlist bar shown, favorite and positions kept.
-5. Options: each page; set Formats .mkv on, Explorer opens a .mkv in Dusk
-   Player; clear it, the previous program is back. Volume and Auto-zoom
-   survive a restart. Output: the audio renderer chosen is in the graph.
-6. Dusk Info: open D:\FMT2 as a folder; Easy, Text and Tree show all
-   seven files.
-7. Regression: Alt+X closes within a few seconds; Right while playing
-   seeks (Seeking... target, no jump back).
+Thirty-sixth run (0.1.31) - result
+----------------------------------
+All pass on 98 SE (16 and 24-bit) and Me: embedded ASS and SRT tracks,
+SRT and ASS files next to the video, styles, pause, seek, track switch,
+delay, on/off. MP4 text tracks show once chosen (the splitter does not
+pick them by itself, as with MPC-HC). Fixed on the way: whole-line
+italic, style numbering in ASS files, track choice after the end.
 
 Thirty-fifth run (0.1.30, 98 SE) - result
 -----------------------------------------

@@ -26,6 +26,8 @@ BEGIN
         END
         MENUITEM "&Close\tCtrl+C",                ID_FILE_CLOSE_AND_RESTORE
         MENUITEM SEPARATOR
+        MENUITEM "Load &Subtitle...\tCtrl+L",     ID_FILE_LOAD_SUBTITLE
+        MENUITEM SEPARATOR
         MENUITEM "P&roperties\tShift+F10",        ID_FILE_PROPERTIES
         MENUITEM SEPARATOR
         MENUITEM "E&xit\tAlt+X",                  ID_FILE_EXIT
@@ -81,6 +83,10 @@ BEGIN
         POPUP "&Audio Track"
         BEGIN
             MENUITEM "(none)",                    ID_AUDIOS, GRAYED
+        END
+        POPUP "Su&btitle Track"
+        BEGIN
+            MENUITEM "(none)",                    ID_SUBTITLES, GRAYED
         END
         MENUITEM SEPARATOR
         POPUP "&Volume"
@@ -139,6 +145,12 @@ BEGIN
     "G",            ID_NAVIGATE_GOTO,           VIRTKEY, CONTROL
     "A",            ID_STREAM_AUDIO_NEXT,       VIRTKEY
     "7",            ID_VIEW_PLAYLIST,           VIRTKEY, CONTROL
+    "S",            ID_STREAM_SUB_NEXT,         VIRTKEY
+    "S",            ID_STREAM_SUB_PREV,         VIRTKEY, SHIFT
+    "W",            ID_STREAM_SUB_ONOFF,        VIRTKEY
+    "L",            ID_FILE_LOAD_SUBTITLE,      VIRTKEY, CONTROL
+    VK_F1,          ID_SUB_DELAY_DOWN,          VIRTKEY
+    VK_F2,          ID_SUB_DELAY_UP,            VIRTKEY
 END
 
 IDD_GOTO DIALOGEX 0, 0, 186, 60

@@ -111,3 +111,12 @@
 #define IDC_OPT_ZOOM 1143
 #define IDC_OPT_AUDIOREN 1150
 #define IDC_OPT_TWEAK 1160
+
+// subtitles (0.1.31): MPC-HC's command IDs and default keys
+#define ID_FILE_LOAD_SUBTITLE 809
+#define ID_STREAM_SUB_NEXT 954
+#define ID_STREAM_SUB_PREV 955
+#define ID_STREAM_SUB_ONOFF 956
+#define ID_SUB_DELAY_DOWN 24000
+#define ID_SUB_DELAY_UP 24001
+#define ID_SUB_FIRST 40500 // .. +63, the Subtitle Track list

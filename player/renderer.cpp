@@ -7,7 +7,8 @@ static const GUID CLSID_DuskRenderer = {0x3c1f5a7e, 0x2b6d, 0x4e8a, {0x9d, 0x41,
 CDuskRenderer::CDuskRenderer(HWND video, HWND notify, HRESULT *phr)
     : CBaseVideoRenderer(CLSID_DuskRenderer, NAME("Dusk Video Renderer"), NULL, phr), m_video(video),
       m_notify(notify), m_arx(0), m_ary(0), m_mode(0), m_fixx(4), m_fixy(3), m_frame(NULL), m_frameSize(0),
-      m_haveFrame(FALSE), m_lastFrameTick(0), m_mediaPos(0), m_flushes(0), m_posValid(FALSE), m_stepping(FALSE), m_skipFirst(FALSE), m_lastStart(0), m_stepFrom(0)
+      m_haveFrame(FALSE), m_lastFrameTick(0), m_mediaPos(0), m_flushes(0), m_posValid(FALSE), m_stepping(FALSE), m_skipFirst(FALSE), m_lastStart(0), m_stepFrom(0),
+      m_subs(NULL), m_subDelay(0), m_memDC(NULL), m_memBmp(NULL), m_memOld(NULL), m_memW(0), m_memH(0)
 {
     ZeroMemory(&m_bih, sizeof m_bih);
     SetRectEmpty(&m_src);
@@ -17,6 +18,22 @@ CDuskRenderer::~CDuskRenderer()
 {
     if (m_frame)
         HeapFree(GetProcessHeap(), 0, m_frame);
+    if (m_memDC)
+    {
+        SelectObject(m_memDC, m_memOld);
+        DeleteObject(m_memBmp);
+        DeleteDC(m_memDC);
+    }
+}
+
+void CDuskRenderer::SetSubtitles(CSubTrack *track, LONGLONG delay)
+{
+    {
+        CAutoLock l(&m_lock);
+        m_subs = track;
+        m_subDelay = delay;
+    }
+    InvalidateRect(m_video, NULL, FALSE);
 }
 
 static BITMAPINFOHEADER *header_of(const CMediaType *pmt, RECT *src, int *arx, int *ary)
@@ -266,9 +283,36 @@ void CDuskRenderer::Draw(HDC hdc)
     int sw = m_src.right - m_src.left, sh = m_src.bottom - m_src.top;
     // StretchDIBits counts YSrc from the bottom row of a bottom-up DIB
     int sy = m_bih.biHeight > 0 ? height - m_src.bottom : m_src.top;
+    int dw = dst.right - dst.left, dh = dst.bottom - dst.top;
+    if (m_subs && !m_subs->IsEmpty() && dw > 0 && dh > 0)
+    {
+        // picture and subtitles put together off screen, then copied in one
+        // go: drawn straight onto the window the text would flicker
+        if (!m_memDC || m_memW != dw || m_memH != dh)
+        {
+            if (m_memDC)
+            {
+                SelectObject(m_memDC, m_memOld);
+                DeleteObject(m_memBmp);
+                DeleteDC(m_memDC);
+            }
+            m_memDC = CreateCompatibleDC(hdc);
+            m_memBmp = CreateCompatibleBitmap(hdc, dw, dh);
+            m_memOld = (HBITMAP)SelectObject(m_memDC, m_memBmp);
+            m_memW = dw;
+            m_memH = dh;
+        }
+        SetStretchBltMode(m_memDC, COLORONCOLOR);
+        StretchDIBits(m_memDC, 0, 0, dw, dh, m_src.left, sy, sw, sh, m_frame, (BITMAPINFO *)&m_bih, DIB_RGB_COLORS,
+                      SRCCOPY);
+        RECT area = {0, 0, dw, dh};
+        m_subs->Draw(m_memDC, area, m_mediaPos - m_subDelay);
+        BitBlt(hdc, dst.left, dst.top, dw, dh, m_memDC, 0, 0, SRCCOPY);
+        return;
+    }
     SetStretchBltMode(hdc, COLORONCOLOR); // HALFTONE does not exist on 9x
-    StretchDIBits(hdc, dst.left, dst.top, dst.right - dst.left, dst.bottom - dst.top, m_src.left, sy, sw, sh, m_frame,
-                  (BITMAPINFO *)&m_bih, DIB_RGB_COLORS, SRCCOPY);
+    StretchDIBits(hdc, dst.left, dst.top, dw, dh, m_src.left, sy, sw, sh, m_frame, (BITMAPINFO *)&m_bih,
+                  DIB_RGB_COLORS, SRCCOPY);
 }
 
 void CDuskRenderer::Paint(HDC hdc)

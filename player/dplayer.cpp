@@ -50,6 +50,18 @@ static BOOL g_autoZoom = TRUE;    // Options > Playback: size the window to the 
 static std::string g_audioRenderer; // Options > Output: by name, "" = DirectShow's choice
 static IBaseFilter *g_audioFilter;  // that renderer while a file opens
 static int g_optPage;               // the Options page shown last
+static CSubTrack g_extSubs, g_embSubs; // a subtitle file; the splitter's track
+static std::string g_extSubPath;
+static CSubSink *g_subSink;         // in the graph while a file opens
+static int g_subSource;             // 0 none, 1 the file, 2 the splitter's track
+static BOOL g_subsOn = TRUE;
+static LONGLONG g_subDelay;         // 100 ns, positive: later
+static HMENU g_subMenu;
+static std::string g_osd;           // a message in the status bar for a moment
+static DWORD g_osdUntil;
+static void start_subs(const std::string &path);
+static BOOL is_subtitle_file(const std::string &path);
+static void load_subtitle(const std::string &path);
 static IBaseFilter *create_audio_renderer(const std::string &name);
 // Favorites menu: name, file, position (0 = from the start)
 struct FavEntry
@@ -1443,6 +1455,10 @@ static void close_media()
     if (g_control) { g_control->Release(); g_control = NULL; }
     if (g_renderer) { g_renderer->Release(); g_renderer = NULL; }
     if (g_graph) { g_graph->Release(); g_graph = NULL; }
+    g_extSubs.Clear();
+    g_embSubs.Clear();
+    g_extSubPath.clear();
+    g_subSource = 0;
     g_duration = 0;
     g_file.clear();
     SendMessageA(g_seek, TBM_SETPOS, TRUE, 0);
@@ -1558,6 +1574,12 @@ static BOOL open_media(const std::string &path)
         // in the graph before rendering, so DirectShow connects video to it
         // instead of adding Windows' Video Renderer
         g_graph->AddFilter(g_renderer, L"Dusk Video Renderer");
+        // the subtitle pin connects to this; it hands the text to g_embSubs
+        g_embSubs.SetSrt();
+        HRESULT hr3 = S_OK;
+        g_subSink = new CSubSink(&g_embSubs, &hr3);
+        g_subSink->AddRef();
+        g_graph->AddFilter(g_subSink, L"Dusk Subtitles");
         // the audio renderer chosen in Options > Output, in the graph first
         // for the same reason
         if (!g_audioRenderer.empty() && (g_audioFilter = create_audio_renderer(g_audioRenderer)) != NULL)
@@ -1603,6 +1625,11 @@ static void finish_open(HRESULT hr)
             g_audioFilter->Release();
             g_audioFilter = NULL;
         }
+        if (g_subSink)
+        {
+            g_subSink->Release();
+            g_subSink = NULL;
+        }
         close_media();
         msgbox(m);
         return;
@@ -1614,6 +1641,14 @@ static void finish_open(HRESULT hr)
             g_graph->RemoveFilter(g_audioFilter);
         g_audioFilter->Release();
         g_audioFilter = NULL;
+    }
+    if (g_subSink)
+    {
+        // no subtitle pin: out of the graph
+        if (!filter_connected(g_subSink))
+            g_graph->RemoveFilter(g_subSink);
+        g_subSink->Release();
+        g_subSink = NULL;
     }
     if (!renderer_connected())
     {
@@ -1643,6 +1678,7 @@ static void finish_open(HRESULT hr)
     set_title();
     if (g_renderer && g_autoZoom && !IsZoomed(g_main) && !g_fullscreen)
         zoom(g_zoomSel); // the video size is known once the renderer is connected
+    start_subs(path);
     update_toolbar_enabled(TRUE, g_renderer != NULL, TRUE);
     // a favorite's position, else where this file was left last time
     LONGLONG start = g_openSeek >= 0 ? g_openSeek : g_rememberPos ? remembered_pos(path) : 0;
@@ -1878,6 +1914,8 @@ static void update_ui()
     else
         _snprintf(line, sizeof line, "%s", st);
     line[sizeof line - 1] = 0;
+    if (GetTickCount() < g_osdUntil && !g_osd.empty())
+        lstrcpynA(line, g_osd.c_str(), sizeof line);
     set_status(line);
     _snprintf(line, sizeof line, "%s / %s", a, b);
     line[sizeof line - 1] = 0;
@@ -2048,6 +2086,13 @@ static std::vector<std::string> folder_media(std::string folder)
 // as the playlist and plays from its first entry.
 static void open_user(const std::string &path)
 {
+    if (is_subtitle_file(path))
+    {
+        // a subtitle file dropped or opened with a video playing: its subtitles
+        if (!g_file.empty())
+            load_subtitle(path);
+        return;
+    }
     DWORD attr = GetFileAttributesA(path.c_str());
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
     {
@@ -2469,6 +2514,240 @@ static void run_tool(const char *exe, const std::string &arg)
         std::string m = std::string("Could not start ") + path;
         msgbox(m.c_str());
     }
+}
+
+// ---- subtitles ----
+// A .srt/.ass/.ssa next to the video (same name, or name.<lang>.srt), or a
+// track from Dusk Splitter's subtitle pin; drawn by the renderer (subs.cpp).
+
+static void apply_subs()
+{
+    if (!g_renderer)
+        return;
+    CSubTrack *t = !g_subsOn ? NULL : g_subSource == 1 ? &g_extSubs : g_subSource == 2 ? &g_embSubs : NULL;
+    g_renderer->SetSubtitles(t, g_subDelay);
+}
+
+static void osd(const std::string &text)
+{
+    g_osd = text;
+    g_osdUntil = GetTickCount() + 2500;
+    set_status(text.c_str());
+}
+
+static BOOL is_subtitle_file(const std::string &path)
+{
+    const char *e = strrchr(path.c_str(), '.');
+    return e && (!lstrcmpiA(e, ".srt") || !lstrcmpiA(e, ".ass") || !lstrcmpiA(e, ".ssa"));
+}
+
+// the subtitle file for a video: name.srt/.ass/.ssa first, then name.*.srt etc.
+static std::string find_external_subs(const std::string &video)
+{
+    size_t dot = video.find_last_of('.'), slash = video.find_last_of('\\');
+    std::string base = (dot != std::string::npos && (slash == std::string::npos || dot > slash)) ? video.substr(0, dot)
+                                                                                              : video;
+    static const char *exts[] = {".srt", ".ass", ".ssa"};
+    for (int i = 0; i < 3; i++)
+        if (GetFileAttributesA((base + exts[i]).c_str()) != INVALID_FILE_ATTRIBUTES)
+            return base + exts[i];
+    std::string dir = slash != std::string::npos ? video.substr(0, slash + 1) : "";
+    std::vector<std::string> found;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((base + ".*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        do
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_subtitle_file(fd.cFileName))
+                found.push_back(dir + fd.cFileName);
+        while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    std::sort(found.begin(), found.end(),
+              [](const std::string &x, const std::string &y) { return lstrcmpiA(x.c_str(), y.c_str()) < 0; });
+    return found.empty() ? std::string() : found[0];
+}
+
+struct SubItem
+{
+    int kind;   // 1 the external file, 2 a track of the splitter
+    long index; // IAMStreamSelect index
+    std::string name;
+    BOOL selected;
+};
+
+static std::vector<SubItem> sub_items()
+{
+    std::vector<SubItem> out;
+    if (!g_extSubPath.empty())
+        out.push_back({1, -1, base_name(g_extSubPath), g_subSource == 1});
+    IAMStreamSelect *ss = stream_select();
+    if (!ss)
+        return out;
+    DWORD count = 0;
+    ss->Count(&count);
+    for (long i = 0; i < (long)count; i++)
+    {
+        AM_MEDIA_TYPE *mt = NULL;
+        DWORD flags = 0, group = 0;
+        LCID lcid = 0;
+        WCHAR *name = NULL;
+        if (FAILED(ss->Info(i, &mt, &flags, &lcid, &group, &name, NULL, NULL)))
+            continue;
+        if (IsSubtitleType(mt) && lcid != (LCID)-1) // not LAV's "No subtitles"
+        {
+            std::string n = name ? narrow(name) : "Track";
+            if (n.compare(0, 3, "S: ") == 0)
+                n = n.substr(3);
+            out.push_back({2, i, n, g_subSource == 2 && (flags & (AMSTREAMSELECTINFO_ENABLED | AMSTREAMSELECTINFO_EXCLUSIVE))});
+        }
+        if (mt)
+            DeleteMediaType(mt);
+        if (name)
+            CoTaskMemFree(name);
+    }
+    ss->Release();
+    return out;
+}
+
+static void build_sub_menu()
+{
+    if (!g_subMenu)
+        return;
+    clear_menu(g_subMenu);
+    std::vector<SubItem> t = sub_items();
+    AppendMenuA(g_subMenu, MF_STRING | (g_subsOn ? MF_CHECKED : 0) | (t.empty() ? MF_GRAYED : 0), ID_STREAM_SUB_ONOFF,
+                "&Enabled\tW");
+    AppendMenuA(g_subMenu, MF_SEPARATOR, 0, NULL);
+    if (t.empty())
+        AppendMenuA(g_subMenu, MF_STRING | MF_GRAYED, ID_SUBTITLES, "(none)");
+    for (size_t i = 0; i < t.size() && i < 64; i++)
+        AppendMenuA(g_subMenu, MF_STRING | (t[i].selected ? MF_CHECKED : 0), ID_SUB_FIRST + (UINT)i, t[i].name.c_str());
+    AppendMenuA(g_subMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(g_subMenu, MF_STRING | (t.empty() ? MF_GRAYED : 0), ID_SUB_DELAY_DOWN, "Delay -500 ms\tF1");
+    AppendMenuA(g_subMenu, MF_STRING | (t.empty() ? MF_GRAYED : 0), ID_SUB_DELAY_UP, "Delay +500 ms\tF2");
+}
+
+static void select_sub(size_t n)
+{
+    std::vector<SubItem> t = sub_items();
+    if (n >= t.size())
+        return;
+    if (t[n].kind == 2)
+    {
+        IAMStreamSelect *ss = stream_select();
+        if (ss)
+        {
+            ss->Enable(t[n].index, AMSTREAMSELECTENABLE_ENABLE);
+            ss->Release();
+        }
+        g_subSource = 2;
+        // from where the picture is, so the line on screen now comes too
+        if (g_seeking && g_renderer && g_target != 0 && !g_ended) // (at the end: Play starts again from 0)
+            seek_to(g_lastPos);
+    }
+    else
+        g_subSource = 1;
+    g_subsOn = TRUE;
+    apply_subs();
+    osd("Subtitles: " + t[n].name);
+}
+
+static void step_sub(int dir)
+{
+    std::vector<SubItem> t = sub_items();
+    if (t.empty())
+        return;
+    int cur = -1;
+    for (size_t i = 0; i < t.size(); i++)
+        if (t[i].selected)
+            cur = (int)i;
+    int n = cur < 0 ? (dir > 0 ? 0 : (int)t.size() - 1) : (cur + dir + (int)t.size()) % (int)t.size();
+    select_sub(n);
+}
+
+static void load_subtitle(const std::string &path)
+{
+    if (!g_extSubs.LoadFile(path.c_str()))
+    {
+        std::string m = "No subtitles could be read from this file:\n" + path;
+        msgbox(m.c_str());
+        return;
+    }
+    g_extSubPath = path;
+    g_subSource = 1;
+    g_subsOn = TRUE;
+    apply_subs();
+    osd("Subtitles: " + base_name(path));
+}
+
+static void load_subtitle_dialog()
+{
+    if (g_file.empty())
+        return;
+    char file[MAX_PATH] = "";
+    std::string dir = g_file.substr(0, g_file.find_last_of('\\'));
+    OPENFILENAMEA ofn;
+    ZeroMemory(&ofn, sizeof ofn);
+    ofn.lStructSize = OPENFILENAME_SIZE_VERSION_400A;
+    ofn.hwndOwner = g_main;
+    ofn.lpstrFilter = "Subtitles (*.srt, *.ass, *.ssa)\0*.srt;*.ass;*.ssa\0All files\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = sizeof file;
+    ofn.lpstrInitialDir = dir.c_str();
+    ofn.lpstrTitle = "Load Subtitle";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+    if (GetOpenFileNameA(&ofn))
+        load_subtitle(file);
+}
+
+static void sub_delay(LONGLONG d)
+{
+    g_subDelay += d;
+    apply_subs();
+    char t[64];
+    _snprintf(t, sizeof t, "Subtitle delay: %+d ms", (int)(g_subDelay / 10000));
+    t[sizeof t - 1] = 0;
+    osd(t);
+}
+
+// after a file opened: the external file if there is one, else the
+// splitter's track if it chose one (a default or forced track)
+static void start_subs(const std::string &path)
+{
+    g_subSource = 0;
+    g_subDelay = 0;
+    g_extSubPath = find_external_subs(path);
+    if (!g_extSubPath.empty() && !g_extSubs.LoadFile(g_extSubPath.c_str()))
+        g_extSubPath.clear();
+    if (!g_extSubPath.empty())
+        g_subSource = 1;
+    else
+    {
+        // the splitter's own choice (sub_items marks a track only once it is the source)
+        IAMStreamSelect *ss = stream_select();
+        if (ss)
+        {
+            DWORD count = 0;
+            ss->Count(&count);
+            for (long i = 0; i < (long)count && !g_subSource; i++)
+            {
+                AM_MEDIA_TYPE *mt = NULL;
+                DWORD flags = 0;
+                LCID lcid = 0;
+                if (SUCCEEDED(ss->Info(i, &mt, &flags, &lcid, NULL, NULL, NULL, NULL)))
+                {
+                    if (IsSubtitleType(mt) && lcid != (LCID)-1 &&
+                        (flags & (AMSTREAMSELECTINFO_ENABLED | AMSTREAMSELECTINFO_EXCLUSIVE)))
+                        g_subSource = 2;
+                    if (mt)
+                        DeleteMediaType(mt);
+                }
+            }
+            ss->Release();
+        }
+    }
+    apply_subs();
 }
 
 // ---- Options dialog (MPC-HC's Options tree, with the pages that apply) ----
@@ -3044,6 +3323,11 @@ static void on_command(UINT id)
             open_user(std::string(g_recent[n]));
         return;
     }
+    if (id >= ID_SUB_FIRST && id < ID_SUB_FIRST + 64)
+    {
+        select_sub(id - ID_SUB_FIRST);
+        return;
+    }
     if (id >= ID_AUDIO_FIRST && id < ID_AUDIO_FIRST + 64)
     {
         select_audio(id - ID_AUDIO_FIRST);
@@ -3136,6 +3420,16 @@ static void on_command(UINT id)
     case ID_ONTOP_ALWAYS: g_onTop = 1; apply_ontop(is_playing()); break;
     case ID_ONTOP_WHILEPLAYING: g_onTop = 2; apply_ontop(is_playing()); break;
     case ID_VIEW_OPTIONS: show_options(); break;
+    case ID_FILE_LOAD_SUBTITLE: load_subtitle_dialog(); break;
+    case ID_STREAM_SUB_NEXT: step_sub(1); break;
+    case ID_STREAM_SUB_PREV: step_sub(-1); break;
+    case ID_STREAM_SUB_ONOFF:
+        g_subsOn = !g_subsOn;
+        apply_subs();
+        osd(g_subsOn ? "Subtitles on" : "Subtitles off");
+        break;
+    case ID_SUB_DELAY_DOWN: sub_delay(-5000000); break;
+    case ID_SUB_DELAY_UP: sub_delay(5000000); break;
     case ID_PLAY_PLAY: play(); break;
     case ID_PLAY_PAUSE:
         if (g_control)
@@ -3508,6 +3802,8 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             build_filter_menu();
         else if ((HMENU)wp == g_favMenu)
             build_fav_menu();
+        else if ((HMENU)wp == g_subMenu)
+            build_sub_menu();
         return 0;
     case WM_DESTROY:
         g_closing = TRUE;
@@ -3597,6 +3893,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     g_recentMenu = find_submenu(g_menu, ID_RECENT_FILES);
     g_audioMenu = find_submenu(g_menu, ID_AUDIOS);
     g_favMenu = find_submenu(g_menu, ID_FAVORITES_ADD);
+    g_subMenu = find_submenu(g_menu, ID_SUBTITLES);
     g_filterMenu = find_submenu(g_menu, ID_FILTERS);
     g_logo = (HBITMAP)LoadImageA(hi, MAKEINTRESOURCEA(IDB_LOGO), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
     // MPC-HC's right-click menu, in its order, with the items Dusk Player has.

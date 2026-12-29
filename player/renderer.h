@@ -4,6 +4,7 @@
 // Space Converter on Windows Me.
 #pragma once
 #include <streams.h>
+#include "subs.h"
 
 #define WM_DUSK_VIDEOSIZE (WM_APP + 2) // wParam = MAKEWPARAM(width, height), lParam = MAKELPARAM(arx, ary)
 #define WM_DUSK_STEPDONE (WM_APP + 3)  // a frame step has shown the next frame
@@ -42,6 +43,9 @@ class CDuskRenderer : public CBaseVideoRenderer
     void SetAspectMode(int mode, int arx, int ary); // 0 = file's DAR, 1 = fixed arx:ary, 2 = stretch
     void GetVideoSize(int *w, int *h, int *arx, int *ary);
     BOOL HasFrame();
+    // subtitles drawn over the picture (NULL: none); delay in 100 ns, a
+    // positive delay shows them later
+    void SetSubtitles(CSubTrack *track, LONGLONG delay);
 
   private:
     void Draw(HDC hdc);
@@ -63,4 +67,9 @@ class CDuskRenderer : public CBaseVideoRenderer
     BOOL m_stepping;
     BOOL m_skipFirst; // after a step: don't show the sample that arrives once paused
     REFERENCE_TIME m_lastStart, m_stepFrom; // start time of the frame on screen
+    CSubTrack *m_subs;
+    LONGLONG m_subDelay;
+    HDC m_memDC; // the picture is put together here when there are subtitles
+    HBITMAP m_memBmp, m_memOld;
+    int m_memW, m_memH;
 };
