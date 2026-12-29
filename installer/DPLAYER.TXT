@@ -1,0 +1,103 @@
+Dusk Player help
+================
+
+Dusk Player plays video and sound files through Dusk Codec Pack's filters.
+It is laid out like Media Player Classic - Home Cinema: the same menus,
+the same keys, the same toolbar buttons. Right-click the picture for a
+short menu with the main commands.
+
+Opening files
+-------------
+
+- File > Open File (Ctrl+O), Quick Open (Ctrl+Q), Recent Files.
+- Drop files on the window. Several files, or a folder, become the
+  playlist.
+- A .m3u or .pls playlist opens as the playlist.
+- Page Down / Page Up: the next or previous file in the playlist, or in
+  the folder when there is no playlist.
+- Dusk Player opens a file where you stopped it last time (the last 20
+  files). Files played to the end, or stopped in their first or last
+  5 seconds, start from the beginning. Options > Player turns this off.
+
+Playlist
+--------
+
+View > Playlist (Ctrl+7) shows the playlist under the picture. Double-
+click or Enter plays an entry, Del removes it. Right-click it for Add
+File, Remove, Clear, Open Playlist and Save Playlist (.m3u or .pls). At
+the end of a file the next entry plays.
+
+Favorites
+---------
+
+Favorites > Add to Favorites keeps the file, with the position if
+"Remember position" is ticked. Choose a favorite from the menu to open it
+there. Organize Favorites deletes and reorders them.
+
+Subtitles
+---------
+
+Dusk Player shows SRT and ASS/SSA subtitles:
+- from a file next to the video with the same name (film.srt, film.ass,
+  film.ssa, or film.en.srt and the like);
+- from File > Load Subtitle (Ctrl+L), or a .srt dropped on the window;
+- from inside Matroska and MP4 files. A track marked as the default is
+  shown at once; choose others in Play > Subtitle Track.
+S and Shift+S change track, W turns subtitles off and on, F1 and F2 move
+them half a second earlier or later. Fonts, colours, outlines and the
+position from ASS styles are followed; ASS animations and drawings are
+not.
+
+Keys
+----
+
+  Space           Play / Pause
+  .               Stop
+  Left / Right    Back / forward 5 seconds
+  Ctrl+Right      Frame step
+  Ctrl+G          Go to a time
+  Ctrl+Up / Down  Faster / slower (up to x2 with sound)
+  Ctrl+R          Normal speed
+  Up / Down       Volume
+  Ctrl+M          Mute
+  Page Up / Down  Previous / next file
+  A               Next audio track
+  S / Shift+S     Next / previous subtitle track
+  W               Subtitles off and on
+  F1 / F2         Subtitles 0.5 s earlier / later
+  Ctrl+L          Load a subtitle file
+  Alt+Enter       Full screen
+  Alt+1 ... Alt+4 Zoom 50%, 100%, 200%, Auto Fit
+  Ctrl+7          Playlist
+  Ctrl+O          Open a file
+  Ctrl+Q          Quick open
+  Ctrl+C          Close the file
+  Shift+F10       Dusk Info for the file
+  O               Options
+  Alt+X           Exit
+
+Options lists every key (Options > Keys).
+
+Options
+-------
+
+O, or View > Options:
+- Player: one Dusk Player for every file, the recent files list,
+  remembering where you stopped, always on top.
+- Formats: the file types that open in Dusk Player when you double-click
+  them. A type you clear goes back to the program it had before.
+- Keys: the keys, as above.
+- Playback: the volume, and the size the window takes for a new file.
+- Output: the sound device (System Default, or a DirectSound or WaveOut
+  device).
+- Internal Filters: opens Dusk Tweak, where Dusk's filters are set up.
+
+Good to know
+------------
+
+- Dusk Player draws the picture with Windows' GDI, never DirectDraw,
+  which keeps it clear of display driver trouble. It is tested at 16-bit
+  and 24-bit colour.
+- Everything is decoded by the processor. AV1 and HEVC need a fast one:
+  on a Pentium III expect smooth playback at small sizes.
+- Play > Filters opens the settings of every filter in use.

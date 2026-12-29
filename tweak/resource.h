@@ -16,3 +16,4 @@
 #define IDC_RESET 1050
 #define IDC_BROKEN 1051
 #define IDC_APPLY 1060
+#define IDC_ABOUT 1061

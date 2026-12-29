@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "resource.h"
+#include "dusk_version.h"
 
 #define APPNAME "Dusk Tweak"
 
@@ -532,6 +533,18 @@ static INT_PTR CALLBACK dlgproc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
         case IDC_BROKEN:
             broken_filters(dlg);
+            return TRUE;
+        case IDC_ABOUT:
+            MessageBoxA(dlg,
+                        "Dusk Tweak " DUSK_VER_STR "\n"
+                        "Part of Dusk Codec Pack. (C) 2026 Milo Software.\n"
+                        "GNU General Public License, version 3 or later.\n\n"
+                        "Dusk Splitter, Dusk Video and Dusk Audio are built from LAV Filters\n"
+                        "0.83 by Hendrik Leppkes (GPL v2 or later) and FFmpeg 9.1 (built as\n"
+                        "GPL v3), with dav1d (BSD 2-clause), libbluray (LGPL 2.1 or later)\n"
+                        "and zlib. On Windows 98 and Me they run on w9xcompat, from Milo\n"
+                        "Software's Darkside, and Microsoft's Layer for Unicode (unicows.dll).",
+                        "About Dusk Tweak", MB_OK | MB_ICONINFORMATION);
             return TRUE;
         case IDOK:
             if (!save_formats(dlg)) {

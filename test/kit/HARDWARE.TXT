@@ -1,0 +1,28 @@
+Dusk Codec Pack - real computer check
+=====================================
+
+Everything so far was tested in a virtual machine. This is the same pack
+on a real Pentium III or Pentium 4 (or Athlon) with Windows 98, 98 SE or
+Me. It takes about half an hour. Nothing here changes Windows beyond
+installing Dusk Codec Pack, which Add/Remove Programs removes again.
+
+1. Unzip the kit to a folder, for example C:\DUSKKIT.
+2. Run SETUP.EXE in it and install with the defaults.
+3. Speed: open an MS-DOS Prompt and type
+       cd \DUSKKIT
+       HW
+   It decodes each test clip twice (as fast as it can, then with the sound
+   card) and writes the results to C:\DUSKKIT\HWRES. About 10 minutes.
+4. Watching: in Dusk Player (Start > Programs > Dusk Codec Pack), open
+   SHOW\DUSK_H264.MP4, SHOW\DUSK_HEVC.MP4 and SHOW\DUSK_AV1.MKV. For
+   each, note: smooth, a little jerky, or a slide show; and whether the
+   sound stutters. Then SUBS\SUBTEST.MKV: do the subtitles appear?
+5. The same three SHOW clips in Windows Media Player (or Media Player
+   6.4: Start > Run > mplayer2): do they play?
+6. Please send:
+   - the HWRES folder (zip it),
+   - your notes from 4 and 5,
+   - the processor and its speed (e.g. Pentium III 800 MHz), the memory,
+     the Windows version, the graphics card and the colour depth (16-bit
+     High Color or 24/32-bit True Color), and the sound card.
+If anything crashes, a screenshot or the error text helps most.

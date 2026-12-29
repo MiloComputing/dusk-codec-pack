@@ -20,6 +20,7 @@
 #include <algorithm>
 #include "renderer.h"
 #include "resource.h"
+#include "dusk_version.h"
 
 #define APPNAME "Dusk Player"
 #define REGKEY "Software\\Dusk\\Player"
@@ -3314,6 +3315,38 @@ static void show_options()
     memset(g_pages, 0, sizeof g_pages);
 }
 
+// ---- About ----
+static const char ABOUT_CREDITS[] =
+    "Dusk Player's menus, command IDs, default keys and toolbar buttons come from "
+    "Media Player Classic - Home Cinema (GPL v3). The code is Dusk's own.\r\n\r\n"
+    "It plays through Dusk Codec Pack's filters:\r\n"
+    "- Dusk Splitter, Dusk Video and Dusk Audio, built from LAV Filters 0.83 by "
+    "Hendrik Leppkes (GPL v2 or later)\r\n"
+    "- FFmpeg 9.1 (built as GPL v3)\r\n"
+    "- dav1d, the AV1 decoder from VideoLAN (BSD 2-clause)\r\n"
+    "- libbluray (LGPL 2.1 or later) and zlib\r\n\r\n"
+    "On Windows 98 and Me it runs on w9xcompat, the compatibility layer from "
+    "Milo Software's Darkside browser, and on Microsoft's Layer for Unicode "
+    "(unicows.dll), which the installer brings.\r\n\r\n"
+    "Subtitles are drawn with Windows' own fonts.";
+
+static INT_PTR CALLBACK about_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
+{
+    if (msg == WM_INITDIALOG)
+    {
+        SetDlgItemTextA(dlg, IDC_ABOUT_VER, "Dusk Player " DUSK_VER_STR);
+        SetDlgItemTextA(dlg, IDC_ABOUT_CREDITS, ABOUT_CREDITS);
+        SetFocus(GetDlgItem(dlg, IDOK)); // not the credits, which would come up all selected (run 37)
+        return FALSE;
+    }
+    if (msg == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL))
+    {
+        EndDialog(dlg, IDOK);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static void on_command(UINT id)
 {
     if (id >= ID_RECENT_FIRST && id < ID_RECENT_FIRST + 10)
@@ -3488,14 +3521,18 @@ static void on_command(UINT id)
         if (g_seeking)
             DialogBoxParamA(g_inst, MAKEINTRESOURCEA(IDD_GOTO), g_main, goto_proc, 0);
         break;
-    case ID_HELP_ABOUT:
-        MessageBoxA(g_main,
-                    "Dusk Player 0.3, part of Dusk Codec Pack.\n\n"
-                    "Menus, commands, default keys and toolbar buttons come from\n"
-                    "Media Player Classic - Home Cinema (GPL v3).\n"
-                    "GNU General Public License v3.",
-                    APPNAME, MB_OK | MB_ICONINFORMATION);
+    case ID_HELP_ABOUT: DialogBoxParamA(g_inst, MAKEINTRESOURCEA(IDD_ABOUT), g_main, about_proc, 0); break;
+    case ID_HELP_DUSK:
+    {
+        // a plain text file, so it opens in Notepad on every 9x system
+        std::string help = exe_dir() + "\\DPLAYER.TXT";
+        if ((INT_PTR)ShellExecuteA(g_main, "open", help.c_str(), NULL, NULL, SW_SHOWNORMAL) <= 32)
+        {
+            std::string m = "Could not open " + help;
+            msgbox(m.c_str());
+        }
         break;
+    }
     }
     if (g_renderer)
     {

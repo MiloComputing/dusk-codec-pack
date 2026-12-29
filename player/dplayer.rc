@@ -3,6 +3,7 @@
 // Dusk Player does so far.
 #include <windows.h>
 #include "resource.h"
+#include "dusk_version.h"
 
 IDI_APP ICON "dplayer.ico"
 
@@ -111,7 +112,9 @@ BEGIN
     END
     POPUP "&Help"
     BEGIN
-        MENUITEM "&About...",                     ID_HELP_ABOUT
+        MENUITEM "Dusk Player &Help",             ID_HELP_DUSK
+        MENUITEM SEPARATOR
+        MENUITEM "&About Dusk Player...",         ID_HELP_ABOUT
     END
 END
 
@@ -165,8 +168,8 @@ BEGIN
 END
 
 1 VERSIONINFO
-FILEVERSION 0,2,0,0
-PRODUCTVERSION 0,2,0,0
+FILEVERSION DUSK_V1,DUSK_V2,DUSK_V3,0
+PRODUCTVERSION DUSK_V1,DUSK_V2,DUSK_V3,0
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
@@ -174,7 +177,8 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Milo Software"
             VALUE "FileDescription", "Dusk Player"
-            VALUE "FileVersion", "0.2.0"
+            VALUE "FileVersion", DUSK_VER_STR
+            VALUE "ProductVersion", DUSK_VER_STR
             VALUE "LegalCopyright", "GNU General Public License v3"
             VALUE "ProductName", "Dusk Codec Pack"
         END
@@ -286,4 +290,17 @@ FONT 8, "MS Sans Serif"
 BEGIN
     LTEXT           "Dusk Splitter, Dusk Video and Dusk Audio are set up in Dusk Tweak: each filter's settings, the file types left to Windows' own filters, and maintenance. These settings apply to every DirectShow player, not only Dusk Player.", -1, 0, 0, 227, 36
     PUSHBUTTON      "Open Dusk &Tweak...", IDC_OPT_TWEAK, 0, 42, 90, 14
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 250, 176
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "About Dusk Player"
+FONT 8, "MS Sans Serif"
+BEGIN
+    ICON            IDI_APP, -1, 7, 7, 21, 20
+    LTEXT           "", IDC_ABOUT_VER, 36, 8, 207, 9
+    LTEXT           "Part of Dusk Codec Pack. (C) 2026 Milo Software.", -1, 36, 19, 207, 9
+    LTEXT           "GNU General Public License, version 3 or later.", -1, 36, 30, 207, 9
+    EDITTEXT        IDC_ABOUT_CREDITS, 7, 46, 236, 104, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "OK", IDOK, 193, 155, 50, 14
 END

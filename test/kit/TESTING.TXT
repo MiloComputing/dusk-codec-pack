@@ -1,44 +1,34 @@
-Dusk Codec Pack 0.1.31 - test kit (thirty-sixth run: subtitles in Dusk
-Player)
+Dusk Codec Pack 0.1.32 - test kit (thirty-seventh run: the beta kit)
 ==========================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
 the w9xcompat layer from Darkside. Do not push, release or publish
-anything. Keep "Turn off monitor" at Never and Automatic Updates off. Only
-Dusk Player changed.
+anything. Keep "Turn off monitor" at Never and Automatic Updates off.
 
-Thirty-sixth run (0.1.31)
--------------------------
-New in Dusk Player (roadmap step 2): subtitles, drawn over the picture by
-Dusk's GDI renderer (no libass).
-- From a file next to the video: name.srt, name.ass, name.ssa, or
-  name.<anything>.srt; or File > Load Subtitle... (Ctrl+L); or a .srt
-  dropped on the window while a video plays.
-- From the file: Dusk Splitter's subtitle tracks (Matroska SRT and ASS,
-  MP4 text). The splitter's default or forced track is shown at once.
-- SRT tags <i> and <b> (for the whole line); ASS styles: font, size,
-  bold, italic, colour, outline, shadow, alignment, margins, PlayRes;
-  override tags \an, \a, \pos, \b, \i (at the start of a line), \N.
-  Vector drawings (\p1) are skipped.
-- Play > Subtitle Track: Enabled (W), the tracks, Delay -/+500 ms (F1/F2).
-  S / Shift+S: next / previous track. MPC-HC's keys.
-Clips (SUBS\, tools/make_subs.sh): the time is burned in at the top left.
-  SUBTEST.MKV  ASS track (default) + SRT track. ASS lines 1-4, 5-8 (and a
-               yellow top line), 9-12 (two lines), 13-16 (bold green
-               Times), 17-19.5 s (top right). SRT track 3-6, 11-15 s.
-  EXT.MP4      with EXT.SRT: 2-5, 6-9 (italic), 10-13 (two lines),
-               14-18 s (bold).
-  EXTASS.MP4   with EXTASS.ASS (the same lines as SUBTEST's ASS track).
-  MOVTEXT.MP4  MP4 text track: 3-6, 11-15 s.
-Steps (98 SE, then Me; 16-bit, then 98 SE at 24-bit):
-1. SUBTEST.MKV: each line appears and goes at its times against the
-   burned-in time; styles as listed.
-2. Pause on a line: it stays. Seek (Left/Right) while paused and playing:
-   the line for the new time.
-3. S: the SRT track; the menu shows both tracks with the SRT one ticked.
-4. EXT.MP4 and EXTASS.MP4: the file next to the video is used.
-5. F2 twice: "Subtitle delay: +1000 ms", lines 1 s later. W: off and on.
-6. MOVTEXT.MP4: MP4 text lines.
+Thirty-seventh run (0.1.32)
+---------------------------
+New: README.TXT for the beta (Dusk Player, Dusk Info, known limits,
+credits); Help > Dusk Player Help (DPLAYER.TXT); About boxes with the
+version and credits in Dusk Player, Dusk Info and Dusk Tweak (Alt+B);
+version resources from VERSION; "Dusk Info" on folders' right-click menu;
+the Start menu's filter settings shortcuts use the short path (9x's
+rundll32 ignored the quoted long one); Theora, Vorbis, AC-3, AC-3 5.1,
+E-AC-3, DTS and ALAC clips in MEDIA; HARDWARE.TXT + HW.BAT for a real
+computer.
+Steps (fresh 98 SE, then Me):
+1. Install; unicows.dll is in C:\WINDOWS\SYSTEM afterwards.
+2. DSTEST on every MEDIA and FMT clip.
+3. Start menu > Dusk Codec Pack > each Settings shortcut opens its page.
+4. Dusk Tweak, Dusk Info (a folder, and right-click a folder > Dusk
+   Info), Dusk Player: About boxes; Dusk Player Help opens DPLAYER.TXT.
+5. WMP and MP6.4 with SHOW clips.
+
+Thirty-seventh run (0.1.32, 98 SE) - result
+-------------------------------------------
+All pass: install with unicows.dll, DSTEST on 21 clips as in run 34,
+Tweak, Info (folder), Player Help and About boxes, WMP 7.1 (HEVC,
+Theora) and MP6.4 (AV1, AC-3 5.1). Fixed on the way: the Settings
+shortcuts on 9x, the About box focus.
 
 Thirty-sixth run (0.1.31) - result
 ----------------------------------

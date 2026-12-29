@@ -19,6 +19,7 @@
 #include <algorithm>
 #include "MediaInfo/MediaInfo.h"
 #include "resource.h"
+#include "dusk_version.h"
 
 using namespace MediaInfoLib;
 
@@ -595,9 +596,13 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case IDM_ABOUT:
             MessageBoxA(hwnd,
-                        "Dusk Info, part of Dusk Codec Pack.\n\n"
-                        "Uses MediaInfoLib (C) MediaArea.net SARL, BSD-2-Clause licence.",
-                        APPNAME, MB_OK | MB_ICONINFORMATION);
+                        "Dusk Info " DUSK_VER_STR "\n"
+                        "Part of Dusk Codec Pack. (C) 2026 Milo Software.\n"
+                        "GNU General Public License, version 3 or later.\n\n"
+                        "What it shows comes from MediaInfoLib, (C) MediaArea.net SARL\n"
+                        "(BSD 2-clause licence), with ZenLib (zlib licence) and zlib.\n"
+                        "Its Easy, Text and Tree views follow MediaInfo's.",
+                        "About Dusk Info", MB_OK | MB_ICONINFORMATION);
             return 0;
         }
         break;

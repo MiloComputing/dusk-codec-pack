@@ -111,15 +111,21 @@ Section "Filters" SecFilters
   WriteRegStr HKCR "Directory\shell\DuskInfo" "" "Dusk &Info"
   WriteRegStr HKCR "Directory\shell\DuskInfo\command" "" '"$INSTDIR\DUSKINFO.EXE" "%1"' 
   File "${SRCDIR}\README.TXT"
+  File "${SRCDIR}\DPLAYER.TXT"
   File "${SRCDIR}\LICENSE.TXT"
 
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Player.lnk" "$INSTDIR\DPLAYER.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Tweak.lnk" "$INSTDIR\DUSKTWK.EXE"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Info.lnk" "$INSTDIR\DUSKINFO.EXE"
-  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Splitter Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVSplitter.ax",OpenConfiguration' "$INSTDIR\Filters\LAVSplitter.ax" 0
-  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Video Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVVideo.ax",OpenConfiguration' "$INSTDIR\Filters\LAVVideo.ax" 0
-  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Audio Settings.lnk" "$WINDIR\rundll32.exe" '"$INSTDIR\Filters\LAVAudio.ax",OpenConfiguration' "$INSTDIR\Filters\LAVAudio.ax" 0
+  ; 9x's rundll32 takes no quoted or long path (run 37: the shortcuts did
+  ; nothing on 98 SE), so they get the short one
+  GetFullPathName /SHORT $1 "$INSTDIR\Filters\LAVSplitter.ax"
+  GetFullPathName /SHORT $2 "$INSTDIR\Filters\LAVVideo.ax"
+  GetFullPathName /SHORT $3 "$INSTDIR\Filters\LAVAudio.ax"
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Splitter Settings.lnk" "$WINDIR\rundll32.exe" "$1,OpenConfiguration" "$INSTDIR\Filters\LAVSplitter.ax" 0
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Video Settings.lnk" "$WINDIR\rundll32.exe" "$2,OpenConfiguration" "$INSTDIR\Filters\LAVVideo.ax" 0
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\Dusk Audio Settings.lnk" "$WINDIR\rundll32.exe" "$3,OpenConfiguration" "$INSTDIR\Filters\LAVAudio.ax" 0
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Read Me.lnk" "$INSTDIR\README.TXT"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\Uninstall.lnk" "$INSTDIR\uninstall.exe"
 
@@ -154,6 +160,7 @@ Section "Uninstall"
   DeleteRegKey HKCR "*\shell\DuskInfo"
   DeleteRegKey HKCR "Directory\shell\DuskInfo"
   Delete "$INSTDIR\README.TXT"
+  Delete "$INSTDIR\DPLAYER.TXT"
   Delete "$INSTDIR\LICENSE.TXT"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

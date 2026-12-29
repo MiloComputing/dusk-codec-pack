@@ -1,5 +1,6 @@
 #include <windows.h>
 #include "resource.h"
+#include "dusk_version.h"
 
 IDI_APP ICON "dusktwk.ico"
 
@@ -32,14 +33,15 @@ BEGIN
     PUSHBUTTON      "Reset all Dusk settings", IDC_RESET, 14, 215, 100, 13
     PUSHBUTTON      "Find broken DirectShow filters", IDC_BROKEN, 120, 215, 120, 13
 
+    PUSHBUTTON      "A&bout...", IDC_ABOUT, 7, 248, 50, 14
     DEFPUSHBUTTON   "OK", IDOK, 134, 248, 50, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 188, 248, 50, 14
     PUSHBUTTON      "Apply", IDC_APPLY, 243, 248, 50, 14
 END
 
 1 VERSIONINFO
-FILEVERSION 0,1,9,0
-PRODUCTVERSION 0,1,9,0
+FILEVERSION DUSK_V1,DUSK_V2,DUSK_V3,0
+PRODUCTVERSION DUSK_V1,DUSK_V2,DUSK_V3,0
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
@@ -47,7 +49,8 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Milo Software"
             VALUE "FileDescription", "Dusk Tweak"
-            VALUE "FileVersion", "0.1.9"
+            VALUE "FileVersion", DUSK_VER_STR
+            VALUE "ProductVersion", DUSK_VER_STR
             VALUE "LegalCopyright", "GNU General Public License v3"
             VALUE "ProductName", "Dusk Codec Pack"
         END

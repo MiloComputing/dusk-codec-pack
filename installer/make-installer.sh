@@ -24,6 +24,7 @@ cp "$DUSK/build/DUSKTWK.EXE" "$S/DUSKTWK.EXE"
 cp "$DUSK/build/DUSKINFO.EXE" "$S/DUSKINFO.EXE"
 cp "$DUSK/build/DPLAYER.EXE" "$S/DPLAYER.EXE"
 sed 's/$/\r/' "$HERE/README.TXT" > "$S/README.TXT"
+sed 's/$/\r/' "$HERE/DPLAYER.TXT" > "$S/DPLAYER.TXT"
 { cat "$HERE/license-header.txt"; echo; cat "$DUSK/lavfilters/ffmpeg/COPYING.GPLv3"; } | sed 's/$/\r/' > "$S/LICENSE.TXT"
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 ARGS=(-V2 -DSRCDIR="$S" -DVERSION="$VER" -DOUTFILE="$OUT/dusk-codec-pack-$VER-setup.exe")

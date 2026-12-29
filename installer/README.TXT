@@ -45,20 +45,70 @@ status and versions, opens each filter's settings, and has:
   by Windows' own filters by default. Untick to let Dusk play them too.
 - "Open with Dusk Player": makes .mkv, .webm, .mp4 and other types open in
   Dusk Player when double-clicked ("Undo" restores the previous ones).
+  Dusk Player's Options > Formats does the same type by type.
 - "Reset all Dusk settings" and "Find broken DirectShow filters".
+
+Dusk Player
+-----------
 
 Dusk Player (Start menu) plays files through Dusk's filters. Its menus,
 keys and toolbar buttons come from Media Player Classic - Home Cinema:
-Space play/pause, Ctrl+Up/Down speed, Left/Right seek 5 s,
-Up/Down volume, Alt+Enter full screen, Page Up/Down previous/next file in
-the folder, Ctrl+G go to a time, A next audio track, Shift+F10 Dusk Info.
-Right-click the picture for the Play menu; Play > Filters opens the
-settings of every filter in use. It draws the picture with GDI, not
-DirectDraw.
+Space play/pause, Left/Right seek 5 s, Ctrl+Up/Down speed, Up/Down
+volume, Alt+Enter full screen, Page Up/Down previous/next file, Ctrl+G go
+to a time, A next audio track, S next subtitle track, Ctrl+7 playlist,
+O options, Shift+F10 Dusk Info. Right-click the picture for the main
+commands. Help > Dusk Player Help (DPLAYER.TXT) lists everything.
 
-Dusk Info (Start menu, or right-click any file > Dusk Info) shows what is
-inside a media file: container, streams, codecs, bit rates, languages.
-View > Full details shows everything; File > Save as text saves it.
+- Playlist bar (Ctrl+7) for .m3u and .pls playlists and whole folders;
+  the next file plays at the end of one.
+- Favorites, with the position; and the place you stopped in the last 20
+  files.
+- Subtitles: SRT and ASS/SSA files next to the video, and subtitle tracks
+  inside Matroska and MP4 files, with their fonts, colours and placement.
+- Options (O): one player for every file, file types, keys, volume,
+  zoom, sound device.
+- It draws the picture with GDI, never DirectDraw.
+
+Dusk Info
+---------
+
+Dusk Info (Start menu, or right-click any file or folder > Dusk Info)
+shows what is inside media files: container, streams, codecs, bit rates,
+languages. File > Open Folder reads every media file in a folder and the
+folders under it. View > Full details shows everything; File > Save as
+text saves it.
+
+Known limits
+------------
+
+- Subtitle lines inside a Matroska or MP4 file that began before the place
+  you seek to appear from the next line on, the first time through.
+- MP4 text subtitles are not chosen by themselves: pick them in Play >
+  Subtitle Track (or press S).
+- ASS subtitles: animations, karaoke, rotation and drawings are not shown;
+  bold and italic apply to a whole line.
+- Windows Media Player 7 opens one copy at a time; a file opened a few
+  seconds after closing the last one can be lost. This happens without
+  Dusk too.
+
+Credits
+-------
+
+Dusk Codec Pack is (C) 2026 Milo Software, under the GNU General Public
+License version 3 or later (LICENSE.TXT). It is built from:
+
+- LAV Filters 0.83 by Hendrik Leppkes (GPL v2 or later): Dusk Splitter,
+  Dusk Video and Dusk Audio.
+- FFmpeg 9.1 (built as GPL v3), with dav1d from VideoLAN (BSD 2-clause),
+  libbluray (LGPL 2.1 or later) and zlib.
+- MediaInfoLib by MediaArea.net SARL (BSD 2-clause) and ZenLib (zlib
+  licence), in Dusk Info.
+- Media Player Classic - Home Cinema (GPL v3): Dusk Player's menus,
+  command IDs, default keys and toolbar buttons.
+- w9xcompat, the Windows 9x compatibility layer from Milo Software's
+  Darkside browser.
+- Microsoft Layer for Unicode (unicows.dll), redistributed as Microsoft
+  allows.
 
 Uninstalling
 ------------

@@ -120,3 +120,8 @@
 #define ID_SUB_DELAY_DOWN 24000
 #define ID_SUB_DELAY_UP 24001
 #define ID_SUB_FIRST 40500 // .. +63, the Subtitle Track list
+
+// Help and About (0.1.32)
+#define ID_HELP_DUSK 40021
+#define IDC_ABOUT_VER 1200
+#define IDC_ABOUT_CREDITS 1201
