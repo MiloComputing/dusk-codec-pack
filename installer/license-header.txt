@@ -16,6 +16,9 @@ Dusk Codec Pack is free software. It is built from:
   MPC-HC (Dusk Player's menus, command IDs, default keys and toolbar
       buttons), Copyright (C) 2002-2026 see its Authors.txt, GPL v3 or later
   zlib, Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler, zlib license
+  unicows.dll, the Microsoft Layer for Unicode 1.1, Copyright (C) Microsoft
+      Corporation, redistributed under Microsoft's terms for it (not GPL);
+      setup installs it only if Windows does not already have it
   w9xcompat (Windows 9x API fallbacks) from Darkside, including code
       adapted from KernelEx (C) Xeno86 and contributors, GPL v2 or later
 

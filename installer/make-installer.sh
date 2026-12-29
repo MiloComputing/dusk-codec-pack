@@ -1,11 +1,15 @@
 #!/bin/bash
 # Stage the built filters and FFmpeg DLLs, then build the setup program and a zip.
-#   make-installer.sh <outdir> [unicows.dll]
+#   make-installer.sh <outdir> [unicows.dll]   (default: thirdparty/redist/unicows.dll)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 DUSK=$(cd "$HERE/.." && pwd)
 OUT=$1; UNICOWS=$2
 [ -n "$OUT" ] || { echo "usage: $0 <outdir> [unicows.dll]"; exit 1; }
+# Microsoft Layer for Unicode (redistributable, as in Darkside's release):
+# the filters need it on 9x. Default: thirdparty/redist/unicows.dll.
+[ -z "$UNICOWS" ] && [ -f "$DUSK/thirdparty/redist/unicows.dll" ] && UNICOWS="$DUSK/thirdparty/redist/unicows.dll"
+[ -n "$UNICOWS" ] || echo "warning: no unicows.dll; setup will not install it"
 VER=$(cat "$DUSK/VERSION")
 W=$(mktemp -d); S="$W/dusk-codec-pack"
 mkdir -p "$S/filters" "$S/system"

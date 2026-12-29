@@ -837,10 +837,19 @@ index 78da15f0..2d4bef57 100644
      DbgLog((LOG_TRACE, 10, L"-> Created Codec '%s'", m_pDecoder->GetDecoderName()));
  
 diff --git a/decoder/LAVVideo/LAVPixFmtConverter.cpp b/decoder/LAVVideo/LAVPixFmtConverter.cpp
-index 7317a46e..e9455122 100644
+index 7317a46e..9f4f71c3 100644
 --- a/decoder/LAVVideo/LAVPixFmtConverter.cpp
 +++ b/decoder/LAVVideo/LAVPixFmtConverter.cpp
-@@ -187,6 +187,30 @@ LAVOutPixFmts CLAVPixFmtConverter::GetOutputBySubtype(const GUID *guid)
+@@ -142,6 +142,8 @@ LAVOutPixFmtDesc lav_pixfmt_desc[] = {
+   { MEDIASUBTYPE_YV16,  16, 1, 3, { 1, 1, 1 }, { 1, 2, 2 } },        // YV16
+   { MEDIASUBTYPE_YV24,  24, 1, 3, { 1, 1, 1 }, { 1, 1, 1 } },        // YV24
+   { FOURCCMap('0BGR'),  48, 6, 0, { 1 }, { 1 } },                    // RGB48
++  { MEDIASUBTYPE_RGB565, 16, 2, 0, { 1 }, { 1 } },                   // RGB565 (Dusk)
++  { MEDIASUBTYPE_RGB555, 16, 2, 0, { 1 }, { 1 } },                   // RGB555 (Dusk)
+ };
+ // clang-format on
+ 
+@@ -187,10 +189,66 @@ LAVOutPixFmts CLAVPixFmtConverter::GetOutputBySubtype(const GUID *guid)
      return LAVOutPixFmt_None;
  }
  
@@ -854,30 +863,71 @@ index 7317a46e..e9455122 100644
 +    return f == LAVOutPixFmt_YV12 || f == LAVOutPixFmt_YUY2;
 +}
 +
-+static LAVOutPixFmts dusk_ordered(const LAVOutPixFmts *map, int index)
++// The output formats Dusk offers for an input, in order: YV12 and YUY2
++// first, then the rest of LAV's list (without repeats: the lists are shorter
++// than LAVOutPixFmt_NB and padded with zeros), and last of all 16-bit RGB.
++// Only a Video Renderer on a 16- or 15-bit desktop takes 16-bit RGB, and
++// then Windows' Color Space Converter (whose 16-bit packing into a
++// DirectDraw surface crashed Windows Media Player 7) is not put in between.
++static int dusk_list(const LAVOutPixFmts *map, LAVOutPixFmts *order)
 +{
-+    LAVOutPixFmts order[LAVOutPixFmt_NB];
 +    int n = 0;
++    bool seen[LAVOutPixFmt_NB] = {};
 +    for (int pass = 0; pass < 2; ++pass)
 +        for (int i = 0; i < LAVOutPixFmt_NB; ++i)
-+            if (map[i] != LAVOutPixFmt_None && dusk_preferred(map[i]) == (pass == 0))
-+                order[n++] = map[i];
-+    while (n < LAVOutPixFmt_NB)
-+        order[n++] = LAVOutPixFmt_None;
-+    return order[index];
++        {
++            LAVOutPixFmts f = map[i];
++            if (f == LAVOutPixFmt_None || f < 0 || f >= LAVOutPixFmt_NB || seen[f])
++                continue;
++            if (f == LAVOutPixFmt_RGB565 || f == LAVOutPixFmt_RGB555)
++                continue;
++            if (dusk_preferred(f) != (pass == 0))
++                continue;
++            seen[f] = true;
++            order[n++] = f;
++        }
++    order[n++] = LAVOutPixFmt_RGB565;
++    order[n++] = LAVOutPixFmt_RGB555;
++    return n;
++}
++
++static LAVOutPixFmts dusk_ordered(const LAVOutPixFmts *map, int index)
++{
++    LAVOutPixFmts order[LAVOutPixFmt_NB + 2];
++    int n = dusk_list(map, order);
++    return index < n ? order[index] : LAVOutPixFmt_None;
 +}
 +#endif
 +
  int CLAVPixFmtConverter::GetFilteredFormatCount()
  {
      LAV_INOUT_PIXFMT_MAP *pixFmtMap = lookupFormatMap(m_InputPixFmt, m_InBpp);
-@@ -209,10 +233,15 @@ LAVOutPixFmts CLAVPixFmtConverter::GetFilteredFormat(int index)
-     int actualIndex = -1;
+     int count = 0;
++#ifdef DUSK_W9X
++    {
++        LAVOutPixFmts order[LAVOutPixFmt_NB + 2];
++        int n = dusk_list(pixFmtMap->lav_pix_fmts, order);
++        for (int i = 0; i < n; ++i)
++            if (m_pSettings->GetPixelFormat(order[i]))
++                count++;
++        return count ? count : n;
++    }
++#endif
      for (int i = 0; i < LAVOutPixFmt_NB; ++i)
+     {
+         if (m_pSettings->GetPixelFormat(pixFmtMap->lav_pix_fmts[i]))
+@@ -207,12 +265,19 @@ LAVOutPixFmts CLAVPixFmtConverter::GetFilteredFormat(int index)
+ {
+     LAV_INOUT_PIXFMT_MAP *pixFmtMap = lookupFormatMap(m_InputPixFmt, m_InBpp);
+     int actualIndex = -1;
+-    for (int i = 0; i < LAVOutPixFmt_NB; ++i)
++    for (int i = 0; i < LAVOutPixFmt_NB + 2; ++i)
      {
 -        if (m_pSettings->GetPixelFormat(pixFmtMap->lav_pix_fmts[i]))
 +#ifdef DUSK_W9X
 +        LAVOutPixFmts fmt = dusk_ordered(pixFmtMap->lav_pix_fmts, i);
++        if (fmt == LAVOutPixFmt_None)
++            break;
 +#else
 +        LAVOutPixFmts fmt = pixFmtMap->lav_pix_fmts[i];
 +#endif
@@ -889,8 +939,56 @@ index 7317a46e..e9455122 100644
      }
  
      // If no format is enabled, we use the fallback formats to avoid catastrophic failure
+@@ -245,12 +310,14 @@ void CLAVPixFmtConverter::GetMediaType(CMediaType *mt, int index, LONG biWidth,
+     mt->SetSubtype(&guid);
+ 
+     BITMAPINFOHEADER *pBIH = nullptr;
++    // RGB565 is BI_BITFIELDS: three DWORD colour masks follow the header
++    const ULONG extra = (pixFmt == LAVOutPixFmt_RGB565) ? 3 * sizeof(DWORD) : 0;
+     if (bVIH1)
+     {
+         mt->SetFormatType(&FORMAT_VideoInfo);
+ 
+-        VIDEOINFOHEADER *vih = (VIDEOINFOHEADER *)mt->ReallocFormatBuffer(sizeof(VIDEOINFOHEADER));
+-        memset(vih, 0, sizeof(VIDEOINFOHEADER));
++        VIDEOINFOHEADER *vih = (VIDEOINFOHEADER *)mt->ReallocFormatBuffer(sizeof(VIDEOINFOHEADER) + extra);
++        memset(vih, 0, sizeof(VIDEOINFOHEADER) + extra);
+ 
+         vih->rcSource.right = vih->rcTarget.right = biWidth;
+         vih->rcSource.bottom = vih->rcTarget.bottom = abs(biHeight);
+@@ -262,8 +329,8 @@ void CLAVPixFmtConverter::GetMediaType(CMediaType *mt, int index, LONG biWidth,
+     {
+         mt->SetFormatType(&FORMAT_VideoInfo2);
+ 
+-        VIDEOINFOHEADER2 *vih2 = (VIDEOINFOHEADER2 *)mt->ReallocFormatBuffer(sizeof(VIDEOINFOHEADER2));
+-        memset(vih2, 0, sizeof(VIDEOINFOHEADER2));
++        VIDEOINFOHEADER2 *vih2 = (VIDEOINFOHEADER2 *)mt->ReallocFormatBuffer(sizeof(VIDEOINFOHEADER2) + extra);
++        memset(vih2, 0, sizeof(VIDEOINFOHEADER2) + extra);
+ 
+         // Validate the Aspect Ratio - an AR of 0 crashes VMR-9
+         if (dwAspectX == 0 || dwAspectY == 0)
+@@ -296,10 +363,18 @@ void CLAVPixFmtConverter::GetMediaType(CMediaType *mt, int index, LONG biWidth,
+     pBIH->biSizeImage = GetImageSize(biWidth, abs(biHeight), pixFmt);
+     pBIH->biCompression = guid.Data1;
+ 
+-    if (guid == MEDIASUBTYPE_RGB32 || guid == MEDIASUBTYPE_RGB24)
++    if (guid == MEDIASUBTYPE_RGB32 || guid == MEDIASUBTYPE_RGB24 || guid == MEDIASUBTYPE_RGB555)
+     {
+         pBIH->biCompression = BI_RGB;
+     }
++    else if (guid == MEDIASUBTYPE_RGB565)
++    {
++        pBIH->biCompression = BI_BITFIELDS;
++        DWORD *masks = (DWORD *)((BYTE *)pBIH + sizeof(BITMAPINFOHEADER));
++        masks[0] = 0xF800;
++        masks[1] = 0x07E0;
++        masks[2] = 0x001F;
++    }
+ 
+     // Correct implied stride for v210
+     if (guid == FOURCCMap('012v'))
 diff --git a/decoder/LAVVideo/LAVVideo.cpp b/decoder/LAVVideo/LAVVideo.cpp
-index 9f2d0ef6..a16e460f 100644
+index 9f2d0ef6..23413b20 100644
 --- a/decoder/LAVVideo/LAVVideo.cpp
 +++ b/decoder/LAVVideo/LAVVideo.cpp
 @@ -104,7 +104,7 @@ HRESULT CLAVVideo::CreateTrayIcon()
@@ -916,7 +1014,17 @@ index 9f2d0ef6..a16e460f 100644
      m_settings.DeintFieldOrder = DeintFieldOrder_Auto;
      m_settings.DeintMode = DeintMode_Auto;
      m_settings.RGBRange = 2; // Full range default
-@@ -439,7 +445,7 @@ STDMETHODIMP CLAVVideo::NonDelegatingQueryInterface(REFIID riid, void **ppv)
+@@ -179,7 +185,8 @@ HRESULT CLAVVideo::LoadDefaults()
+ 
+ static const WCHAR *pixFmtSettingsMap[LAVOutPixFmt_NB] = {L"yv12",  L"nv12", L"yuy2", L"uyvy", L"ayuv", L"p010",
+                                                           L"p210",  L"y410", L"p016", L"p216", L"y416", L"rgb32",
+-                                                          L"rgb24", L"v210", L"v410", L"yv16", L"yv24", L"rgb48"};
++                                                          L"rgb24", L"v210", L"v410", L"yv16", L"yv24", L"rgb48",
++                                                          L"rgb565", L"rgb555"};
+ 
+ HRESULT CLAVVideo::LoadSettings()
+ {
+@@ -439,7 +446,7 @@ STDMETHODIMP CLAVVideo::NonDelegatingQueryInterface(REFIID riid, void **ppv)
      *ppv = nullptr;
  
      return QI(ISpecifyPropertyPages) QI(ISpecifyPropertyPages2) QI(IPropertyBag) QI2(ILAVVideoSettings)
@@ -925,7 +1033,7 @@ index 9f2d0ef6..a16e460f 100644
  }
  
  // ISpecifyPropertyPages2
-@@ -535,11 +541,15 @@ CBasePin *CLAVVideo::GetPin(int n)
+@@ -535,11 +542,15 @@ CBasePin *CLAVVideo::GetPin(int n)
          else if ((m_pSubtitleInput && n == 3) || (!m_pSubtitleInput && n == 2))
              return m_pCCOutputPin;
      }
@@ -942,7 +1050,7 @@ index 9f2d0ef6..a16e460f 100644
      for (UINT i = 0; i < sudPinTypesInCount; i++)
      {
          if (*sudPinTypesIn[i].clsMajorType == mtIn->majortype && *sudPinTypesIn[i].clsMinorType == mtIn->subtype &&
-@@ -895,7 +905,7 @@ HRESULT CLAVVideo::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
+@@ -895,7 +906,7 @@ HRESULT CLAVVideo::SetMediaType(PIN_DIRECTION dir, const CMediaType *pmt)
      {
          m_PixFmtConverter.SetOutputPixFmt(m_PixFmtConverter.GetOutputBySubtype(pmt->Subtype()));
      }
@@ -951,7 +1059,7 @@ index 9f2d0ef6..a16e460f 100644
  }
  
  HRESULT CLAVVideo::EndOfStream()
-@@ -910,7 +920,7 @@ HRESULT CLAVVideo::EndOfStream()
+@@ -910,7 +921,7 @@ HRESULT CLAVVideo::EndOfStream()
          m_pCCOutputPin->DeliverEndOfStream();
  
      DbgLog((LOG_TRACE, 1, L"EndOfStream finished, decoder flushed"));
@@ -960,7 +1068,7 @@ index 9f2d0ef6..a16e460f 100644
  }
  
  HRESULT CLAVVideo::EndOfSegment()
-@@ -945,7 +955,7 @@ HRESULT CLAVVideo::BeginFlush()
+@@ -945,7 +956,7 @@ HRESULT CLAVVideo::BeginFlush()
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverBeginFlush();
  
@@ -969,7 +1077,7 @@ index 9f2d0ef6..a16e460f 100644
  }
  
  HRESULT CLAVVideo::EndFlush()
-@@ -960,7 +970,7 @@ HRESULT CLAVVideo::EndFlush()
+@@ -960,7 +971,7 @@ HRESULT CLAVVideo::EndFlush()
          PerformFlush();
      }
  
@@ -978,7 +1086,7 @@ index 9f2d0ef6..a16e460f 100644
  
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverEndFlush();
-@@ -1015,7 +1025,7 @@ HRESULT CLAVVideo::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
+@@ -1015,7 +1026,7 @@ HRESULT CLAVVideo::NewSegment(REFERENCE_TIME tStart, REFERENCE_TIME tStop, doubl
      if (m_pCCOutputPin)
          m_pCCOutputPin->DeliverNewSegment(tStart, tStop, dRate);
  
@@ -987,7 +1095,7 @@ index 9f2d0ef6..a16e460f 100644
  }
  
  HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
-@@ -1030,6 +1040,9 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1030,6 +1041,9 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
              DbgLog((LOG_TRACE, 10, L"CLAVVideo::CheckConnect(): LAVVideo is already in this graph branch, aborting."));
              return E_FAIL;
          }
@@ -997,7 +1105,7 @@ index 9f2d0ef6..a16e460f 100644
      }
      else if (dir == PINDIR_OUTPUT)
      {
-@@ -1048,7 +1061,7 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
+@@ -1048,7 +1062,7 @@ HRESULT CLAVVideo::CheckConnect(PIN_DIRECTION dir, IPin *pPin)
          if (guidFilter == CLSID_AVIDec)
              return VFW_E_TYPE_NOT_ACCEPTED;
      }
@@ -1006,7 +1114,7 @@ index 9f2d0ef6..a16e460f 100644
  }
  
  HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
-@@ -1066,7 +1079,7 @@ HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
+@@ -1066,7 +1080,7 @@ HRESULT CLAVVideo::BreakConnect(PIN_DIRECTION dir)
      {
          m_Decoder.BreakConnect();
      }
@@ -1015,7 +1123,7 @@ index 9f2d0ef6..a16e460f 100644
  }
  
  HRESULT CLAVVideo::CompleteConnect(PIN_DIRECTION dir, IPin *pReceivePin)
-@@ -1212,7 +1225,7 @@ STDMETHODIMP CLAVVideo::Stop()
+@@ -1212,7 +1226,7 @@ STDMETHODIMP CLAVVideo::Stop()
      }
  
      // actually perform the stop
@@ -1024,7 +1132,7 @@ index 9f2d0ef6..a16e460f 100644
  
      // unblock delivery again, if we continue receiving frames
      m_bFlushing = FALSE;
-@@ -1432,6 +1445,32 @@ HRESULT CLAVVideo::ReconnectOutput(int width, int height, AVRational ar, DXVA2_E
+@@ -1432,6 +1446,32 @@ HRESULT CLAVVideo::ReconnectOutput(int width, int height, AVRational ar, DXVA2_E
               (vih2->dwInterlaceFlags != dwInterlacedFlags));
      }
  
@@ -1057,6 +1165,29 @@ index 9f2d0ef6..a16e460f 100644
      if (!bNeedReconnect && bDXVA)
      {
          BITMAPINFOHEADER *pBMI = nullptr;
+@@ -2147,6 +2187,11 @@ HRESULT CLAVVideo::DeliverToRenderer(LAVFrame *pFrame)
+     // Check if we are doing RGB output
+     BOOL bRGBOut = (m_PixFmtConverter.GetOutputPixFmt() == LAVOutPixFmt_RGB24 ||
+                     m_PixFmtConverter.GetOutputPixFmt() == LAVOutPixFmt_RGB32);
++#ifdef DUSK_W9X
++    // 16-bit RGB: no subtitle blending on it, but it must be flipped like RGB24/32
++    BOOL bRGB16Out = (m_PixFmtConverter.GetOutputPixFmt() == LAVOutPixFmt_RGB565 ||
++                      m_PixFmtConverter.GetOutputPixFmt() == LAVOutPixFmt_RGB555);
++#endif
+     // And blend subtitles if we're on YUV output before blending (because the output YUV formats are more complicated
+     // to handle)
+     if (m_SubtitleConsumer && m_SubtitleConsumer->HasProvider())
+@@ -2333,6 +2378,10 @@ HRESULT CLAVVideo::DeliverToRenderer(LAVFrame *pFrame)
+             int bpp = (mt.subtype == MEDIASUBTYPE_RGB32) ? 4 : 3;
+             flip_plane(pDataOut, pBIH->biWidth * bpp, height);
+         }
++#ifdef DUSK_W9X
++        else if (bRGB16Out && pBIH->biHeight > 0)
++            flip_plane(pDataOut, pBIH->biWidth * 2, height);
++#endif
+     }
+ 
+     BOOL bSizeChanged = FALSE;
 diff --git a/decoder/LAVVideo/LAVVideo.h b/decoder/LAVVideo/LAVVideo.h
 index 28e2929a..0b095dac 100644
 --- a/decoder/LAVVideo/LAVVideo.h
@@ -1189,10 +1320,61 @@ index e16a3a92..8d5dd29b 100644
  
      switch (Id)
 diff --git a/decoder/LAVVideo/VideoOutputPin.cpp b/decoder/LAVVideo/VideoOutputPin.cpp
-index 7202a433..17657121 100644
+index 7202a433..e930398d 100644
 --- a/decoder/LAVVideo/VideoOutputPin.cpp
 +++ b/decoder/LAVVideo/VideoOutputPin.cpp
-@@ -37,7 +37,7 @@ HRESULT CVideoOutputPin::InitAllocator(IMemAllocator **ppAlloc)
+@@ -31,13 +31,58 @@ CVideoOutputPin::~CVideoOutputPin()
+ {
+ }
+ 
++#ifdef DUSK_W9X
++// Windows' Video Renderer {70E102B0-5556-11CE-97C0-00AA0055595A}
++static const GUID DUSK_CLSID_VideoRenderer = {0x70e102b0, 0x5556, 0x11ce, {0x97, 0xc0, 0x00, 0xaa, 0x00, 0x55, 0x59, 0x5a}};
++
++// For RGB into Windows' Video Renderer, use our own memory allocator rather
++// than the renderer's. The renderer's hands out DirectDraw surface memory,
++// and on Windows 9x writing into a surface that DirectDraw has meanwhile lost
++// faults (Windows Media Player 7, run 11 and 12). With our allocator the
++// renderer draws with GDI. YUV keeps the renderer's allocator, so a real
++// card's YUV overlay still works.
++HRESULT CVideoOutputPin::DecideAllocator(IMemInputPin *pPin, IMemAllocator **ppAlloc)
++{
++    BOOL rgb = m_mt.subtype == MEDIASUBTYPE_RGB32 || m_mt.subtype == MEDIASUBTYPE_RGB24 ||
++               m_mt.subtype == MEDIASUBTYPE_RGB565 || m_mt.subtype == MEDIASUBTYPE_RGB555;
++    BOOL toVR = FALSE;
++    PIN_INFO pi = {};
++    if (rgb && GetConnected() && SUCCEEDED(GetConnected()->QueryPinInfo(&pi)) && pi.pFilter)
++    {
++        CLSID clsid = GUID_NULL;
++        if (SUCCEEDED(pi.pFilter->GetClassID(&clsid)) && clsid == DUSK_CLSID_VideoRenderer)
++            toVR = TRUE;
++        pi.pFilter->Release();
++    }
++    if (!toVR)
++        return CTransformOutputPin::DecideAllocator(pPin, ppAlloc);
++
++    HRESULT hr = CTransformOutputPin::InitAllocator(ppAlloc);
++    if (FAILED(hr))
++        return hr;
++    ALLOCATOR_PROPERTIES prop = {};
++    pPin->GetAllocatorRequirements(&prop);
++    if (prop.cbAlign == 0)
++        prop.cbAlign = 1;
++    hr = DecideBufferSize(*ppAlloc, &prop);
++    if (SUCCEEDED(hr))
++        hr = pPin->NotifyAllocator(*ppAlloc, FALSE);
++    if (FAILED(hr))
++    {
++        (*ppAlloc)->Release();
++        *ppAlloc = NULL;
++    }
++    return hr;
++}
++#endif
++
+ HRESULT CVideoOutputPin::InitAllocator(IMemAllocator **ppAlloc)
+ {
+     HRESULT hr = S_FALSE;
      hr = m_pFilter->m_Decoder.InitAllocator(ppAlloc);
  
      if (hr != S_OK)
@@ -1201,6 +1383,20 @@ index 7202a433..17657121 100644
  
      return hr;
  }
+diff --git a/decoder/LAVVideo/VideoOutputPin.h b/decoder/LAVVideo/VideoOutputPin.h
+index ca384f5c..b67074fd 100644
+--- a/decoder/LAVVideo/VideoOutputPin.h
++++ b/decoder/LAVVideo/VideoOutputPin.h
+@@ -26,6 +26,9 @@ class CVideoOutputPin : public CTransformOutputPin
+     virtual ~CVideoOutputPin();
+ 
+     HRESULT InitAllocator(IMemAllocator **ppAlloc);
++#ifdef DUSK_W9X
++    HRESULT DecideAllocator(IMemInputPin *pPin, IMemAllocator **ppAlloc);
++#endif
+ 
+   private:
+     CLAVVideo *m_pFilter = nullptr;
 diff --git a/decoder/LAVVideo/VideoSettingsProp.cpp b/decoder/LAVVideo/VideoSettingsProp.cpp
 index 42ae2c42..2a9821ef 100644
 --- a/decoder/LAVVideo/VideoSettingsProp.cpp
@@ -1545,10 +1741,25 @@ index 506d2ff1..2ef32058 100644
      const ptrdiff_t inStride = srcStride[0];
      const ptrdiff_t outStride = dstStride[0];
 diff --git a/decoder/LAVVideo/pixconv/convert_generic.cpp b/decoder/LAVVideo/pixconv/convert_generic.cpp
-index f223ce5e..09eef0ea 100644
+index f223ce5e..15e09138 100644
 --- a/decoder/LAVVideo/pixconv/convert_generic.cpp
 +++ b/decoder/LAVVideo/pixconv/convert_generic.cpp
-@@ -83,7 +83,7 @@ DECLARE_CONV_FUNC_IMPL(convert_generic)
+@@ -74,6 +74,14 @@ DECLARE_CONV_FUNC_IMPL(convert_generic)
+         hr = swscale_scale(inputFmt, AV_PIX_FMT_RGB48LE, src, srcStride, dst, width, height, dstStride,
+                            lav_pixfmt_desc[m_OutputPixFmt]);
+         break;
++    case LAVOutPixFmt_RGB565:
++        hr = swscale_scale(inputFmt, AV_PIX_FMT_RGB565LE, src, srcStride, dst, width, height, dstStride,
++                           lav_pixfmt_desc[m_OutputPixFmt]);
++        break;
++    case LAVOutPixFmt_RGB555:
++        hr = swscale_scale(inputFmt, AV_PIX_FMT_RGB555LE, src, srcStride, dst, width, height, dstStride,
++                           lav_pixfmt_desc[m_OutputPixFmt]);
++        break;
+     default:
+         ASSERT(0);
+         hr = E_FAIL;
+@@ -83,7 +91,7 @@ DECLARE_CONV_FUNC_IMPL(convert_generic)
      return S_OK;
  }
  
@@ -2256,3 +2467,17 @@ index e0730725..ee68f432 100644
  {
      HRESULT hr = S_OK;
      CUnknown *pInstance = CreateInstance<CLAVSplitter>(nullptr, &hr);
+diff --git a/include/LAVVideoSettings.h b/include/LAVVideoSettings.h
+index 592eb8d1..c214d024 100644
+--- a/include/LAVVideoSettings.h
++++ b/include/LAVVideoSettings.h
+@@ -202,6 +202,9 @@ typedef enum LAVOutPixFmts
+ 
+     LAVOutPixFmt_RGB48, // 48-bit RGB (16-bit per pixel, BGR)
+ 
++    LAVOutPixFmt_RGB565, // 16-bit RGB 5:6:5 (Dusk, for 16-bit desktops on Windows 9x)
++    LAVOutPixFmt_RGB555, // 16-bit RGB 5:5:5 (Dusk, for 15-bit desktops on Windows 9x)
++
+     LAVOutPixFmt_NB // Number of formats
+ } LAVOutPixFmts;
+ 

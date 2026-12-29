@@ -62,7 +62,9 @@ On Ubuntu 24.04:
     ./bootstrap.sh
     installer/make-installer.sh build/dist path/to/unicows.dll
 
-`unicows.dll` is the Microsoft Layer for Unicode redistributable; it is not
+`unicows.dll` is the Microsoft Layer for Unicode redistributable (1.1.3790.0,
+the copy Darkside's release ships); put it in `thirdparty/redist/` and
+`make-installer.sh` bundles it. It is not
 in this repository.
 
 ## Checks
