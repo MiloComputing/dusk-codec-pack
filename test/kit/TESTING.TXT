@@ -17,6 +17,9 @@ Changes in Dusk Player (handoff section 8):
 - Auto Fit shows the video 1:1 whenever the whole window fits on the work
   area (640x360 on 800x600), and only shrinks larger video to fit. Before,
   it capped the video at 2/3 of the work area, so 640x360 came out at 83%.
+- Audio-only files: the logo area switches from "Opening <file>..." to the
+  file name once the file is open (it kept saying "Opening..." until
+  something else repainted it). Found during this run.
 
 New clips in FMT2\ (tools/make_fmt2.sh): THEORA.OGV (Theora + Vorbis, the
 VP9MP3 test pattern), VORBIS.OGG, AC3.MKV, AC3_51.MKV (5.1), EAC3.MKV,

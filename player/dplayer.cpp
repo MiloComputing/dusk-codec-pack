@@ -1409,6 +1409,10 @@ static void finish_open(HRESULT hr)
         g_openThread = NULL;
     }
     g_opening.clear();
+    // the logo area still says "Opening <file>..."; audio-only files keep
+    // showing it (no picture paints over it), so redraw it with the name
+    if (g_video)
+        InvalidateRect(g_video, NULL, TRUE);
     if (FAILED(hr))
     {
         char m[MAX_PATH + 128];
