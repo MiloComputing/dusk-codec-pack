@@ -6,6 +6,14 @@ user carrying zips between us. The user asked for all of it to move to you
 so build, test and fix run in one loop. This file is everything you need.
 Read it whole once; the later sections are reference.
 
+Start here:
+1. Set up the repo and build as in section 4 (about 30 minutes).
+2. Run the 0.1.25 kit (`dusk-testkit-0.1.25.zip`, built here, never run)
+   on the VM as in section 7, and report the results to the user.
+3. Fix what it finds, then work down the roadmap in section 9, one
+   version and one VM run at a time.
+4. Ask the user before anything that leaves this machine (section 2).
+
 ## 1. What Dusk is
 
 Dusk Codec Pack is a K-Lite-style codec pack for Windows Me and 98 SE, by
