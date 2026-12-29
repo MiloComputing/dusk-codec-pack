@@ -10,6 +10,10 @@ Automatic Updates off. Dusk Video changed; nothing else did.
 
 Twenty-ninth run (0.1.26)
 -------------------------
+Result (run in the VM session): all five steps pass. WMP7 scales 640x360
+at 16 and 24-bit, 0 faults in 10 on the busy 16-bit boot (0 in 20 with
+run 28), DSTEST identical to run 28 with the relinked FFmpeg.
+
 Run 28: the WMP7 QUARTZ fault is gone (0 in 10 on the busy 16-bit boot),
 unicows.dll installs, the Color Space Converter drops out (RGB555 here: the
 VM's Cirrus "16-bit" mode is 5-5-5). But WMP7 showed a black video area
