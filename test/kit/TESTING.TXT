@@ -8,6 +8,9 @@ Dusk Video changed.
 
 Thirty-third run (0.1.29, 98 SE + WMP 7.1)
 ------------------------------------------
+Result: all five steps pass. WMP 7.1 right way up, 0 faults in 10 on the
+busy 98 SE boot, 640x360 scaled; Me unchanged; DSTEST identical on both.
+
 New VM base: 98 SE + DirectX 9.0c + SB16 + WMP 7.1 (Microsoft's mp71.exe,
 SHA-1 c9c863ecbbae042bcd65dc974ed9b1f9a035e9ca).
 
