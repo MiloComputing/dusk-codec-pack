@@ -16,6 +16,9 @@ offered only 6-channel types and the SB16 driver is stereo-only.
 
 Thirty-second run (0.1.28)
 --------------------------
+Result: pass on Me (AC3_51 still 6 channels) and 98 SE (AC3_51 now
+stereo, plays to the end); DSTEST identical to run 30 on both.
+
 Change: for more than two channels Dusk Audio also offers 16-bit stereo,
 after all its multichannel types. A renderer that accepts 5.1 still gets
 5.1; a stereo-only one connects as stereo and Dusk Audio mixes down to it.
