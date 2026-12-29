@@ -11,6 +11,7 @@ git -C lavfilters/ffmpeg archive --prefix=lavfilters/ffmpeg/ $FFMPEG_COMMIT | ta
 git -C lavfilters/libbluray archive --prefix=lavfilters/libbluray/ $LIBBLURAY_COMMIT | tar -x -C $W
 git -C lavfilters/libbluray/contrib/libudfread archive --prefix=lavfilters/libbluray/contrib/libudfread/ HEAD | tar -x -C $W
 for r in zlib ZenLib MediaInfoLib dav1d; do git -C thirdparty/src/$r archive --prefix=thirdparty/src/$r/ HEAD | tar -x -C $W; done
+sed -n 's/#define FFMPEG_VERSION "\(.*\)"/\1/p' lavfilters/ffmpeg/libavutil/ffversion.h > $W/lavfilters/ffmpeg/.dusk_revision
 sed -n 's/#define LAV_VERSION_BUILD //p' lavfilters/common/includes/version_rev.h > $W/lavfilters/.dusk_version_build
 (cd $W && tar -cf - lavfilters thirdparty | xz -T0 -6 > "$OUT")
 rm -rf $W; ls -la "$OUT"
