@@ -1,0 +1,938 @@
+Dusk Codec Pack 0.1.25 - test kit for the Windows Me VM (twenty-eighth run)
+=============================================================================
+
+Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
+the w9xcompat layer from Darkside. This is the twenty-eighth test, with
+SETUP.EXE 0.1.25. Do not push, release or publish anything. Keep "Turn off
+monitor" at Never and Automatic Updates off. Dusk Video and the installer
+changed; Dusk Player did not.
+
+Twenty-eighth run (0.1.25)
+--------------------------
+Run 27: all four steps pass, thank you; the slow first close after install
+is DDHELP's cleanup. Dusk Player is done for now. This kit takes on the
+last Dusk crash we know of, and the installer's missing piece:
+
+A. Windows Media Player 7 at 16-bit colour (runs 11 and 12: a page fault in
+   QUARTZ.DLL's Color Space Converter packing 16-bit RGB into the Video
+   Renderer's DirectDraw surface, 4 of 10 sessions on busy boots).
+   - Dusk Video now also offers RGB565 and RGB555, last in its list. On a
+     16-bit desktop the Video Renderer takes RGB565 directly, so the Color
+     Space Converter is no longer put in between.
+   - For any RGB output into Windows' Video Renderer, Dusk Video now uses
+     its own buffers instead of the renderer's DirectDraw surfaces, so the
+     renderer draws with GDI and nothing writes into a DirectDraw surface
+     that may have been lost. YUV output keeps the renderer's buffers, so
+     a real card's YUV overlay still works.
+B. The installer now installs unicows.dll (Microsoft Layer for Unicode
+   1.1.3790.0, the copy Darkside 35.0.0 ships) if Windows doesn't have it.
+
+Steps (-cpu pentium3,+sse2):
+1. Fresh image WITHOUT copying unicows.dll to SYSTEM. Install with
+   SETUP.EXE /S. Check C:\WINDOWS\SYSTEM\unicows.dll exists, then that
+   Dusk Tweak shows all three filters with versions and each Settings...
+   opens. Play one SHOW clip in Dusk Player.
+2. 16-bit desktop: GPROBE MEDIA\VP9MP3.MKV (or FMT\VP9MP3.MKV), FMT\MPEG2.MPG
+   and SHOW\DUSK_H264.MP4: expect Dusk Video -> Video Renderer connected
+   as RGB565 (subtype E436EB7B-...), no Color Space Converter.
+3. Play each of those in Media Player 6.4 and WMP7 at 16-bit: picture the
+   right way up, colours right (compare with Dusk Player), no fault.
+4. The run 12 busy boot at 16-bit, Dr. Watson running: GPROBE x6, DSTEST
+   x8, two MP6.4 sessions, then WMP7 + VP9MP3.MKV and WMP7 + MPEG2.MPG, five
+   times each (launch with WMPRUN so WMP7's own relaunch problem stays
+   out). Run 12 had 4 faults in 10; I hope for 0.
+5. 24-bit desktop, short: GPROBE DUSK_H264.MP4 (expect RGB24 or RGB32
+   straight to the Video Renderer), play it in MP6.4 and WMP7 once each.
+6. Regression: DSTEST on the eight MEDIA clips (FORMAT_CHANGES, timing),
+   Dusk Player with a SHOW clip.
+
+Twenty-seventh run (0.1.24)
+---------------------------
+Run 26, thank you for the timed process log. Queued keys pass; nothing was
+left for good. What it showed about closing:
+- With one thread left, DPLAYER.EXE was in the DLLs' detach code at exit
+  (normal ExitProcess), which took 4-53 s here. Dusk Player now ends with
+  TerminateProcess once the window is gone, the settings are saved and the
+  graph is released, so that step is skipped every time.
+- Alt+X during "Opening..." waited for the open thread (RenderFile) with
+  no limit: 35-41 s. Now 15 s at most, then the same TerminateProcess.
+- During "Seeking..." the time shows the place you seek to, not the clock
+  running on (run 26: 10, 11, 12, then back to 09).
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.24 boot, 16-bit; C:\SHOW clips):
+1. Same closing test as run 26, with the timed PSLIST logger, the same
+   eleven cycles. Expect DPLAYER.EXE gone within about 15-20 s of Alt+X
+   in every cycle. If a one-thread phase still lasts long, note it: then
+   it is Windows' own process cleanup (DirectSound/DDHELP), not Dusk's
+   code, and I would like to know.
+2. Right while playing: "Seeking..." shows the target time (e.g. 00:00:08)
+   until the picture moves; no jump back.
+3. Short regression: pause/resume, queued keys, end of file, speed x2.
+4. After closing, start Dusk Player again: the volume, zoom, recent files
+   and window position are kept (settings are saved before the quick exit).
+
+Twenty-sixth run (0.1.23)
+-------------------------
+Run 25: 1-3 pass, no stuck speed change ("set rate" is just slow here,
+50-75 s). Fixed from it:
+- The DPLAYER.EXE left with one thread for 9 minutes: when the graph is
+  stuck at exit, Dusk Player gave up after 15 s with ExitProcess, which
+  runs every DLL's detach code, and one of them waited forever for a
+  thread that was gone. It now uses TerminateProcess for that case (and
+  also if the worker thread hasn't stopped 10 s after the window closed).
+- Space queued behind frame steps now plays: a step's own "pause after the
+  frame" is skipped when Play was pressed after the step.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.23 boot, 16-bit; C:\SHOW clips):
+1. Run your PSLIST logger. Ten times: DUSK_H264.MP4 playing, Alt+X, and
+   (this time on purpose) do something slow straight away, for example
+   Alt+X during "Changing speed to x2..." or during "Seeking...". After
+   each, note how long DPLAYER.EXE stays in the list (expect 15 s at
+   most), and whether any DPLAYER.EXE is left after a minute.
+2. Queued keys: from Finished, quickly: seek bar click, Ctrl+G 0:05 Enter,
+   Ctrl+Right x3, Space. It should end up playing from about 5 s.
+3. Short regression: pause/resume, Left/Right, end of file.
+
+Twenty-fifth run (0.1.22)
+-------------------------
+Run 24: 1 and 2 pass, and thank you for putting the websites up. Changes:
+- Focus: a new Dusk Player that finds an old one still closing (hidden,
+  waiting for the graph to stop) no longer hands the focus to that hidden
+  window, so it should start active even in that gap.
+- Closing: if the graph is stuck in a call, Dusk Player now exits after at
+  most 15 s (was 60 s) instead of lingering in the process list.
+- Dusk Player and Dusk Info open centred on the screen when there is no
+  saved position (Windows put them at 0,0 over the desktop icons).
+- The stuck speed change (x2 then Ctrl+R during the change, "Changing
+  speed to x1..." for more than 85 s): not understood yet. When a step
+  takes more than 15 s the status bar now names what Windows is doing,
+  for example "Changing speed to x1... (set rate 40s)". The parts are
+  pause, wait for pause, set rate, seek and run.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.22 boot, 16-bit; C:\SHOW clips):
+1. Delete HKCU\Software\Dusk\Player in regedit (or use a fresh boot),
+   start Dusk Player and Dusk Info: both centred.
+2. Focus: Alt+X while playing, then start DPLAYER from the Run box within
+   a few seconds, three times: the new window should be active each time.
+   After each Alt+X, note when DPLAYER.EXE leaves the process list (should
+   be 15 s at most).
+3. Speed: playing DUSK_H264.MP4, Ctrl+Up, then Ctrl+R 10 s later (during
+   "Changing speed to x2..."). Wait up to 3 minutes and screenshot the
+   status bar every 10 s or so: if it gets stuck, the part in brackets
+   tells which call. Repeat once.
+4. Short regression: pause/resume, seek, Go To, frame step, end of file.
+
+Twenty-fourth run (0.1.21)
+--------------------------
+Run 23: the time display passes, and the SHOW shots are on the site
+preview now, thank you. Fixed from it:
+a) Once finished, the time and seek bar stay where the picture ended (a
+   late position from the sound renderer pulled them back to 00:00:10).
+b) The end of the video stream only finishes playback while playing. In
+   this VM the decoder can deliver the last frames, and the end of the
+   stream, before a slow pause takes effect; the player then saw "no new
+   frame for 2 s" while paused and called it Finished. Resuming also
+   forgets an end of stream seen earlier, since it restarts the stream
+   from the picture.
+c) The time is only redrawn when it changes.
+d) Dusk Player takes the focus when it starts.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.21 boot, 16-bit; C:\SHOW clips):
+1. DUSK_H264.MP4: Pause at about 9 s: "Pausing..." then "Paused" (not
+   "Finished"); Space: plays on from there to the end.
+2. Each SHOW clip to the end: "Finished 00:00:14 / 00:00:15" or so, and it
+   stays like that for a minute (no jump back to 00:00:10).
+3. Start DPLAYER from the Run box three times: the window should be
+   active each time (Space works without clicking).
+4. Short regression: Right, seek bar, Ctrl+G, Ctrl+Right x3, period,
+   Space, speed x2 and back, Alt+X.
+
+Twenty-third run (0.1.20)
+-------------------------
+Run 22: 2, 3 and 4 pass, thank you. The cut duration was not the string
+(it is built whole, "00:00:04 / 00:00:10") but where it was drawn: the
+time was in the status bar's last part, which runs under the size grip, so
+right-aligned text lost its last three characters under the grip, whatever
+the width. Now:
+- the status bar has three parts: state | time | an empty part for the
+  size grip;
+- the time is drawn by Dusk Player itself, right-aligned inside its own
+  part (owner-drawn), not with the status bar's tab alignment.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.20 boot):
+1. 16-bit: H264.MP4 playing at the default size, at Zoom 50% and 100%:
+   the right part should read "00:00:0x / 00:00:10". Zoomed crop.
+   Also while dragging the seek bar thumb (the time follows the thumb).
+2. HEVC.MP4: "00:00:0x / 00:00:02".
+3. Resize the window narrow and wide: the time stays whole and
+   right-aligned, the state text stays on the left.
+4. Website re-shoot at 800x600 24-bit, Zoom 100%, with the new SHOW\
+   clips instead of the test pattern. SHOW\ holds Dusk's own 15-second
+   sample clip "Evening at the lake" (a sun setting over a lake, drawn by
+   tools/make_showcase.py, so it can go on the website), 640x360, in three
+   versions: DUSK_H264.MP4 (H.264 + AAC), DUSK_HEVC.MP4 (HEVC + AAC) and
+   DUSK_AV1.MKV (AV1 + Opus). Please copy SHOW\ to C:\SHOW first so the
+   title bar and Recent list show a tidy path.
+     site_2_playing     DUSK_H264.MP4 playing, around 6 s (sun above the
+                        hills, birds in the sky)
+     site_3_paused      DUSK_H264.MP4 paused around 10-12 s
+     site_4_menu_rate   right-click menu with Playback Rate open, over
+                        DUSK_H264.MP4
+     site_5_hevc        DUSK_HEVC.MP4 playing, around 4 s
+     site_6_av1         DUSK_AV1.MKV playing, around 8 s
+     site_7_info        Dusk Info on DUSK_AV1.MKV, Easy view
+   Keep the window off the taskbar (last time its bottom edge met it).
+   Also say how smoothly the 640x360 clips play in this VM, for each
+   format (it is useful to know before the site says anything about speed).
+
+Twenty-second run (0.1.19)
+--------------------------
+Run 21, thank you: (b)-(e) pass, the new look draws cleanly, and the
+website shots are on the site preview now. Fixed from it:
+1. The time part of the status bar is sized to its text (it was 150 px
+   wide, which cut "00:00:04 / 00:00:10" to "00:00:04 / 00:00").
+3./4. "Seeking..." now stays in the status bar until a frame from the new
+   place has been drawn (keys, seek bar, Go To), playing or paused.
+5. A seek while paused now waits until the new frame is cued before the
+   next command, so Ctrl+Right right after Go To steps from the right
+   frame.
+- View > Zoom (and the right-click Zoom menu) shows a check mark on the
+  current zoom, and the zoom you choose is used for the next file and
+  kept between sessions (Auto Fit is the default).
+Not changed: the status time is whole seconds, rounded down like MPC-HC,
+so it can read up to a second behind the burnt-in counter.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.19 boot):
+1. 16-bit: H264.MP4 playing: the right part of the status bar should read
+   "00:00:0x / 00:00:10" at the default size and at Zoom 50%.
+2. Right while playing, and seek bar clicks while paused: "Seeking..."
+   until the picture moves, then "Playing"/"Paused".
+3. Ctrl+G 0:03 from Finished, then Ctrl+Right x3 at once: frame 78.
+4. Zoom 100% (Alt+2): check mark in View > Zoom; close and reopen: the
+   next file opens at 100%.
+5. Website re-shoot at 800x600 24-bit (same rules as last time; the old
+   shots show the cut duration): site_2_playing (H264.MP4 around 5 s,
+   Zoom 100%), site_3_paused (Zoom 100%), site_4_menu_rate (Zoom 100%),
+   site_5_hevc_playing (HEVC.MP4 around 1 s). Before shooting, if you can,
+   turn off Automatic Updates (Control Panel > Automatic Updates) so its
+   globe is not in the tray.
+
+Twenty-first run (0.1.18)
+-------------------------
+Run 20: (a) fixed. Two causes behind the rest:
+- The window's thread still asked the graph for its position and state
+  four times a second, and near the end of a file in this VM that call
+  blocked for up to 28 s. That is why Pause took 16-28 s, why the status
+  time froze 1-3 s before the end, and why "Finished" came 16 s late.
+- While the pause was taking effect, the splitter had already delivered
+  the rest of the file, so resuming without a seek had nothing to play.
+
+Changes:
+- The worker thread now reads the position and state in the background;
+  the window only reads what it left. The graph is stopped on the worker
+  too. The window should never wait on the graph now.
+- Resuming from pause seeks to the frame on screen first (always, not only
+  when the clock is 0.5 s away). Pausing no longer seeks.
+- End of file: once the video stream has ended and no frame has been drawn
+  for 2 s, Dusk Player finishes, at any speed.
+- Dusk Player looks more like MPC-HC:
+  - MPC-HC's own seek bar (sunken white channel, raised thumb with a window
+    onto the channel); click anywhere to jump, drag shows the time;
+  - MPC-HC's volume control (a wedge with a raised thumb);
+  - status bar in two parts like MPC-HC: state on the left, time on the
+    right;
+  - the Dusk logo on black when no video is open (MPC-HC shows its logo);
+  - MPC-HC's right-click menu: File, Play/Pause, Stop, Repeat, Playback
+    Rate, Full Screen, Zoom, Video Frame, Navigate, Filters, Audio Track,
+    Volume, View, Properties, Options, Exit.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.18 boot, 16-bit; H264.MP4):
+1. Look: screenshots of the player with no file (logo), with a file
+   playing and paused, at 16- and 24-bit. Zoomed crops of the seek bar,
+   the volume control and the status bar. Right-click menu, with one
+   submenu open. Anything drawn wrong (thumb, channel, colours)?
+2. Seek bar: click near the start, the middle and the end; drag the thumb
+   and watch the time on the right of the status bar; release.
+3. Run 20 (b)-(d) again: x0.5 then Pause near 7 s (status "Pausing..."
+   within a second, picture stays), Ctrl+R + Space (continues from ~7 s
+   to the end); x1, Pause at ~9 s, Ctrl+Down + Space (plays the last
+   second at x0.5).
+4. (e): x1 and x2 to the end: last frame drawn vs "Finished", and whether
+   the status time keeps moving to the end.
+5. During all of the above: does any key or click take more than a couple
+   of seconds to show a change in the status bar?
+6. Short regression: Left/Right, Ctrl+G 0:03, Ctrl+Right x3, period,
+   Space, Alt+X; AV1.MKV and MPEG2.MPG to "Finished".
+
+Twentieth run (0.1.17)
+----------------------
+Run 19: no more freezes, x4 gone. What was left (a)-(e) all came from one
+thing: Windows' position for the graph follows the sound renderer's clock,
+and in this VM that clock and the picture drift seconds apart (ahead at
+x2, behind at x0.5). Dusk Player used that position to resume, change
+speed and show the time, so it resumed at the end (a, d), skipped half the
+clip (b), showed a stalled clock and jumped back on Pause (c).
+
+Changes:
+- Dusk Player's renderer now knows the media time of the frame on screen.
+  The status and seek bar show that time.
+- Resuming from pause, pausing and changing speed continue from the
+  picture: if the graph's position is more than 0.5 s away from it,
+  Dusk Player seeks to the picture first. On real hardware the two
+  agree, so this costs nothing there.
+- End of file: the container's duration can be a little longer than the
+  last sample, so "at the end" now allows 0.5 s. That should end the
+  14-25 s waits for "Finished".
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.17 boot, 16-bit; H264.MP4):
+1. Run 19 (a): Space from Finished at x2, then Ctrl+R while playing. It
+   should continue at x1 from the frame on screen, not jump to Finished.
+2. (b)+(c): Ctrl+Down while playing (x0.5); watch the status time follow
+   the picture; Pause near 7 s: the picture should stay (no jump back);
+   Ctrl+R + Space: continues from about 7 s at x1 to the end.
+3. (d): playing at x1, Pause at about 9 s, Ctrl+Down + Space: plays the
+   last second at x0.5, then "Finished".
+4. (e): x1 and x2 to the end: last frame drawn vs "Finished" (target: a
+   few seconds).
+5. Short regression: Left/Right, seek bar, Ctrl+G 0:03, Ctrl+Right x3,
+   period, Space, Alt+X; AV1.MKV and MPEG2.MPG to "Finished".
+
+Nineteenth run (0.1.16)
+-----------------------
+Run 18: the window stayed responsive during a speed change from playing,
+but x4 never came back, and speed keys while stopped/paused/finished (and
+once Space from Finished) still froze the window for 17-47 s.
+
+Changes:
+- One worker thread now makes every call that changes the graph: play,
+  pause, stop, seek (keys, seek bar, Go To), speed and frame step, in the
+  order pressed. The window never waits on the graph: while the worker
+  is busy the status shows what it is doing ("Starting...", "Seeking...",
+  "Changing speed to x2...", "Stepping...", "Stopping..."), and keys
+  pressed meanwhile are queued, not lost. Repeated seeks or speed presses
+  collapse into the newest one; Left/Right add up from the last target.
+- Speed is limited to x0.25-x2 when the file has sound. DirectSound can't
+  play above ~100 kHz, so 44.1/48 kHz at x4 is impossible; that is the
+  most likely reason x4 never came back. A refused speed now shows
+  "Speed xN is not supported for this file".
+- End of file by the clock (the fallback for late end notices) now also
+  waits until no frame has been drawn for 2 s, so at x2 in this VM the
+  picture should reach the end before "Finished".
+- If the graph is stuck in a call when you close the player, it exits
+  after at most 60 s instead of staying in the process list.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.16 boot, 16-bit; H264.MP4):
+1. Playing: Ctrl+Up. Status "Changing speed to x2..." within ~1 s; time
+   until it plays at x2. Drag the window during the wait.
+2. Playing at x2: Ctrl+Up. Expect the speed to stay at x2 (no
+   "Changing speed to x4"). Ctrl+R: back to x1.
+3. Stopped: Ctrl+Down, then Space right away. The window should not
+   freeze; the status shows the change, then "Starting... x0.5", then it
+   plays at x0.5. Same with Ctrl+R while Paused and while Finished.
+4. Space from Finished, three times: does the window freeze?
+5. Left/Right x3 quickly while playing; drag the seek bar; Ctrl+G 0:03.
+   Each should end at the right place without freezing the window.
+6. x2 to the end: last frame drawn vs "Finished".
+7. Ctrl+Right x3 while paused (one frame each), period, Space, Alt+X.
+8. Regression: AV1.MKV and MPEG2.MPG once each to "Finished".
+
+Eighteenth run (0.1.15)
+-----------------------
+Run 17 confirmed the icons, tabs and Dusk Info. Left: a speed change while
+playing froze the window for ~22 s and dropped every key pressed meanwhile.
+
+Change: the speed change (pause, set rate, play) now runs on a worker
+thread. From the key press the status says "Changing speed to x2...",
+the window stays responsive, and while the change runs:
+- more speed keys add up (Ctrl+Up twice = x4) and the newest one is done
+  next;
+- the last playback key (Space, period, Left/Right, frame step, Ctrl+G)
+  is kept and done when the change finishes;
+- the end-of-file notice is handled afterwards.
+When the change is done the status shows "Starting... x2" until the clock
+moves. Changing speed while paused, stopped or finished is immediate, as
+before. The ~22 s itself is how long this VM takes to restart the graph
+at the new rate; on real hardware it should be about a second.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.15 boot, 16-bit):
+1. H264.MP4 playing: Ctrl+Up. Is "Changing speed to x2..." shown within a
+   second or two? Time until "Playing ... x2". Drag the window and open a
+   menu during the wait: does it answer?
+2. Playing at x1: Ctrl+Up, Ctrl+Up quickly. The status should go to x4
+   (once x2 is done, it changes again to x4), or stay on x2 if a filter
+   refuses x4 (note which).
+3. During a change: press period. When the change finishes the player
+   should stop at 0:00 ("Stopped").
+4. During a change: Alt+X. The window should go away (it may take until
+   the change is done to exit; note the time from the process list).
+5. Let x2 and x0.5 play to the end: time last frame -> "Finished".
+6. Regression: AV1.MKV once, frame step x3, period/Space, Alt+X.
+
+Seventeenth run (0.1.14)
+------------------------
+Fixed since run 16:
+- Icon transparency: the 256-colour images had white at palette index 0,
+  so their "transparent" pixels inverted the background (black boxes on
+  white in Explorer, the dark corners in the title bars, the blue box
+  behind the uninstaller's icon). Index 0 is now black, as Windows needs.
+  The 16-colour images were already right.
+- The three "Dusk ... Settings" Start menu shortcuts take their icons
+  from the filters.
+- Decoder tabs: "Dusk Video" and "Dusk Audio" (were "Video Settings" /
+  "Audio Settings").
+- Playback speed: Dusk Player now pauses, changes the rate at the current
+  position and plays again, instead of changing the rate of the running
+  graph (which froze playback). Presses while a change is still starting
+  are ignored, so they no longer pile up.
+- Dusk Info: the Audio stream uses Volume Control's speaker icon
+  (SNDVOL32.EXE), since .avi and .wav share Media Player's icon on Me.
+  General is meant to be the media file's own icon (as Explorer shows
+  it); subtitle/text streams use the .txt icon.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.14 boot, 16-bit unless noted):
+1. Icons, zoomed crops on a white background (Explorer) and on the blue
+   desktop: C:\Program Files\Dusk Codec Pack at 32 and 16 px (DPLAYER,
+   DUSKINFO, DUSKTWK, uninstall), SETUP.EXE, the Start menu folder
+   (including the three Settings shortcuts), and the three title bars.
+   The corners around the round icon should show the background. Repeat
+   at 256 colours (SETBPP 8).
+2. Dusk Video and Dusk Audio property pages: tab names.
+3. Speed on H264.MP4 while playing: Ctrl+Up (status x2 after a short
+   "Starting..."), Ctrl+Up (x4), Ctrl+R (x1), Ctrl+Down (x0.5), Ctrl+R.
+   Note how long each change takes, whether the picture keeps moving,
+   and when "Finished" appears at x0.5 and at x2.
+4. Dusk Info: HEVC10.MKV and a file with subtitles if you have one (else
+   skip), Tree view: zoom on the icons for General, Video, Audio.
+5. Regression, short: AV1.MKV and MPEG2.MPG once each in Dusk Player,
+   frame step x3, period/Space, Alt+X.
+
+Sixteenth run (0.1.13)
+----------------------
+Run 15 was done with the first 0.1.12 kit, which did not yet have the
+MPC-HC toolbar or Dusk Info's stream icons, so those are tested here.
+
+New since run 15:
+- Dusk's own icons. Your screenshots showed that Dusk Tweak, Dusk Info,
+  Dusk Player and the three filters still carried LAV Filters' "LAV"
+  icons. They now have Dusk icons (a sun setting into a dark horizon,
+  with a play triangle, an "i", sliders, or a white/red/blue corner for
+  Splitter/Video/Audio), in 256 and 16 colours, 32 and 16 px. Setup and
+  the uninstaller use the plain Dusk icon.
+- The filters' property pages say Dusk: tab "Dusk Splitter", footers
+  "Dusk Splitter 0.83.0.21-git" etc., and the file version info names
+  Dusk (crediting LAV Filters).
+- Frame step is one frame per press (the frame that arrived after the
+  pause was being drawn as the paused picture).
+- End of file: if the clock is at the end and no renderer has finished
+  after 2 s, Dusk Player ends anyway (the late "Finished" on H264.MP4
+  came from the splitter being held up by the sound renderer).
+- Stop now pauses at 0:00, as MPC-HC does, instead of stopping the graph,
+  so Space after Stop should start in seconds, not 45 s. The status shows
+  "Starting..." from the key press until the clock moves.
+- The window is kept on the screen when a video is larger than the room
+  below its saved position; the hand-over to an open player brings that
+  player to the front; the title bar repaints after restoring.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.13 boot, 16-bit unless noted):
+1. Icons: screenshot of the Start menu's Dusk Codec Pack folder, the
+   desktop/Explorer view of C:\Program Files\Dusk Codec Pack (DUSKTWK,
+   DUSKINFO, DPLAYER), SETUP.EXE in Explorer, and each program's title
+   bar. Then the same at 256 colours if the Cirrus driver offers 8 bpp
+   (SETBPP 8), to see the 16/256-colour versions. Any icon still showing
+   "LAV"?
+2. Dusk Tweak > each Settings...: tab and footer names (screenshot of
+   one). Explorer > LAVVideo.ax > Properties > Version: description.
+3. Dusk Player toolbar (16-bit and 24-bit): screenshot with a file
+   playing and with no file (greyed). Hover for tooltips. Click each
+   button; the speaker toggles to the muted icon. Ctrl+Up twice on
+   H264.MP4: status "x4", or the speed stays (note which). Any button
+   that looks wrong (black box, magenta, missing edges)?
+4. Dusk Player fixes on H264.MP4: Ctrl+Right x5 while paused (one frame,
+   40 ms, each); play to the end and time last frame -> "Finished";
+   period then Space (time to "Playing", and whether "Starting..." shows).
+5. MPEG2.MPG on the busy 24-bit boot: period then Space, three times;
+   time to playing. At the end: Space, period, Alt+X as before.
+6. Move the player to the lower right, close, open H264.MP4 (640x360):
+   the whole window should be on screen. Then with the player behind
+   Explorer, double-click HEVC.MP4: the player comes to the front.
+7. Dusk Info: HEVC10.MKV in Tree view: icons on General / Video / Audio
+   (taken from Windows: .avi, .wav, .txt icons) and none on the detail
+   lines; screenshot at 16- and 24-bit.
+
+Fifteenth run (0.1.12)
+----------------------
+Run 14 settled the WMP7 start-up failures (WMP7's own single-instance
+handover, with or without Dusk) and passed Tweak and Info. This kit fixes
+the Dusk Player and Dusk Info bugs it found. The filters are unchanged.
+
+Dusk Player 0.3:
+- Frame step (Ctrl+Right) is now done by Dusk Player's own renderer: it
+  runs the graph until one new frame is drawn, then pauses. From playing,
+  the first press pauses and steps.
+- End of file: Windows only reports the end when every renderer is done,
+  and in this VM the sound renderer finishes long after the picture.
+  Dusk Player now ends 2 s after the picture ends (or when the clock
+  reaches the end), shows "Finished", and Play/Space starts again from
+  the beginning.
+- The window's thread runs at above-normal priority, so keys and menus
+  should answer while a heavy file (MPEG2.MPG) decodes behind the clock.
+  Alt+X / File > Exit hide the window at once; the graph stops after.
+- Opening runs on a worker thread: the window repaints during the slow
+  open and shows "Opening <file>...". Opening another file or closing
+  cancels it.
+- The window position is kept.
+- One player for every file, like MPC-HC's default: starting DPLAYER
+  with a file while one is open hands the file to the open one. (Registry
+  HKCU\Software\Dusk\Player, MultipleInstances = 1 turns that off.)
+- MPC-HC's toolbar: the Play/Stop push buttons are replaced by MPC-HC's
+  own toolbar buttons (Play, Pause, Stop | Previous, Slower, Faster,
+  Next | Frame step) and its speaker button for mute, from MPC-HC's
+  buttons16.svg turned into 24-bit bitmaps with a colour mask. Play/Pause/Stop show
+  the current state. New: Ctrl+Up / Ctrl+Down / Ctrl+R change the
+  playback speed (x0.25 to x4; the status bar shows it when not x1).
+Dusk Info: the Tree view starts at the top; Save As starts in the media
+file's folder. Its Tree view now has an icon on each stream, taken from
+Windows at run time (the icons Windows shows for .avi = video, .wav =
+audio, .txt = subtitles/text, .bmp = image, the file's own icon for
+General), so they look like Me's own icons and not newer artwork.
+
+Steps (-cpu pentium3,+sse2, fresh 0.1.12 boot, 16-bit unless noted):
+1. Dusk Player, BENCH\H264.MP4:
+   a) Pause mid-file, then Ctrl+Right five times: the frame number/time
+      should advance one frame per press (40 ms at 25 fps). Then Ctrl+Right
+      while playing: it should pause and step once.
+   b) Let it play to the end: within a few seconds the status should read
+      "Finished" and the button "Play". Then Space: plays from 0:00. Again
+      to the end, then period (stop), Space.
+   c) While it plays, press Alt+X: the window should disappear at once.
+      Note how long until DPLAYER.EXE is gone from the process list.
+   d) Note seconds to the first frame and whether the window repaints
+      (drag another window over it) while "Opening ..." shows.
+2. MPEG2.MPG on the busy 24-bit boot (as run 14 step 5i), three times: at
+   the end, Space, period and Alt+X should all answer within a second or
+   two. Note any that don't, and how long they take.
+3. Move the window, close, reopen: same place. Then with the player open,
+   double-click a file in Explorer with "Open with Dusk Player" on: it
+   should play in the open window, not a second one. Close the player and
+   double-click again within 2 s of closing: a new player should open
+   (not a lost launch as with WMP7).
+4. Toolbar, at 16-bit and at 24-bit colour: screenshot of the player with
+   a file playing and with no file (buttons greyed). Hover for tooltips.
+   Click each button; the speaker button should toggle to the muted icon.
+   Ctrl+Up twice on H264.MP4: status shows x4 or the speed stays (some
+   filters refuse rates; note which). Note any button that looks wrong
+   (black box, missing edges, magenta).
+5. Dusk Info: HEVC10.MKV in Tree view (should start at "General", with
+   icons on General / Video / Audio and none on the field lines; at 16-
+   and 24-bit colour, screenshot); Save
+   As should open in D:\MEDIA.
+
+Fourteenth run (0.1.11)
+-----------------------
+Run 13, thank you. Fixed from it:
+- the literal "/n" in the Splitter and Audio property pages (the build
+  turned every backslash in the .rc files into "/", escapes included);
+- Dusk Tweak refreshes its filter lines after Re-register, after closing
+  the report, and whenever its window is activated. If "Find broken"
+  removes an entry that belongs to a Dusk filter (as with your DUMMY.AX,
+  which had Dusk Audio's CLSID), it now re-registers Dusk's filters at
+  once, since removing that entry also unregistered the real Dusk Audio;
+- Reset also removes HKCU\Software\LAV and HKCU\Software\Dusk when
+  they are left empty;
+- Dusk Info's Save As suggests "<media file name>.txt";
+- DUSKINFO.EXE is built for size (MediaInfoLib at -Os with unused code
+  dropped), to cut the 4.5-minute first start.
+
+About run 13's WMP7 failures at 24-bit: my reading is that the 720x400
+black "text mode" five minutes later is the monitor power-down (or a
+blank screen saver) on an idle desktop, not a hang: the identical ESP/EIP
+fits the VMM idle loop, and one key brought the desktop back with nothing
+wrong. So all three failures are the same thing: wmplayer.exe started and
+quit without a window. Every failure was a launch within a minute of the
+previous WMP7 closing. WMP7 is single-instance: a new wmplayer.exe that
+finds a running copy hands the file over and exits, so if the old copy
+is still shutting down, the file is lost and nothing appears. Dusk's
+filters are not loaded before WMP7 opens its window.
+
+New: WMPRUN.EXE <seconds> <program> [args] waits until no copy of the
+program is running, starts it, and prints WINDOW (when its window
+appears), EXITED (with the exit code) or ALIVE.
+
+Steps (-cpu pentium3,+sse2):
+1. Check Display Properties > Screen Saver > Power: note the "Turn off
+   monitor" and screen saver times. Then set both to None for the rest
+   of the run.
+2. WMP7 single-instance check, 24-bit busy boot as in run 13 (Dusk 0.1.11
+   installed). Six launches with WMPRUN, alternating VP9MP3.MKV and
+   MPEG2.MPG; close WMP7 by hand after the picture shows:
+     D:\WMPRUN.EXE 300 "C:\Program Files\Windows Media Player\wmplayer.exe" D:\FMT\VP9MP3.MKV > D:\W1.TXT
+   Then six direct launches from the Run box started within 10 seconds of
+   closing the previous WMP7 (the run 13 timing). Record which ones show
+   no window.
+3. Control: the same twelve launches on a 24-bit busy boot WITHOUT Dusk
+   (run 12's NODUSK.BAT), with CTRL\CTRL.MPG and CTRL\CTRL48.WAV.
+   If quick relaunches fail there too, it is WMP7 and not Dusk. If only
+   the 16-bit QUARTZ fault remains Dusk-related, I'll make Dusk Video
+   offer 16-bit RGB itself next.
+4. Dusk Tweak on a fresh 0.1.11 boot: repeat 4b (no "/n" now), 4f (with
+   the dummy: after Remove you should get the re-register message, and
+   all three lines should show versions without reopening Tweak), 4g
+   (HKCU\Software\LAV and HKCU\Software\Dusk gone).
+
+New in 0.1.11: Dusk Player (DPLAYER.EXE; Start menu). A small Win32
+player laid out like classic Media Player Classic: same menus, keys and
+command IDs. Its video window draws with GDI (no DirectDraw, no Color
+Space Converter). Dusk Tweak's file-type button now says "Open with Dusk
+Player" and points the 16 types at it.
+5. Dusk Player (16-bit desktop is fine):
+   a) File > Open AV1.MKV: screenshot while it plays. Note seconds to the
+      first frame.
+   b) Space (pause/play), period (stop), the seek bar, Left/Right (seek
+      5 s), Ctrl+Right (frame step, pauses), Up/Down (volume), Ctrl+M
+      (mute), Ctrl+G (Go To, try 0:01): note anything that does nothing
+      or crashes.
+   c) Alt+1 / Alt+2 / Alt+3 (zoom 50/100/200%), Alt+Enter and double-click
+      (fullscreen), Esc back. View > On Top.
+   d) Play > Audio (and the A key) on a file with two audio tracks if you
+      have one, else just screenshot the menu. Play > Filters > Dusk Video Decoder opens
+      its property page.
+   e) Page Down / Page Up: next / previous file in the folder.
+   f) Shift+F10 opens Dusk Info on the current file; O opens Dusk Tweak.
+   g) Close and reopen: File > Recent has the file, volume is kept.
+   h) Dusk Tweak > Open with Dusk Player, then double-click HEVC.MP4 in
+      Explorer: Dusk Player plays it. Then Undo.
+   i) MPEG2.MPG and VP9MP3.MKV, three times each, on the busy 24-bit boot
+      from step 2 (this player has no DirectDraw path at all).
+6. Dusk Info has MediaInfo's three views under View: Easy (default, a
+   short summary), Text (as before) and Tree.
+   a) HEVC10.MKV in each view: screenshots.
+   b) Note the first-start time again (step 5e of run 13 was 4.5 min).
+   c) Save As: the suggested name should be HEVC10.txt.
+
+Thirteenth run (0.1.10)
+-----------------------
+Run 12 (0.1.8): FORMAT_CHANGES video=0 on all 14 clips, but the WMP7
+QUARTZ fault stayed (4 in 10 sessions on busy boots). Steps 1 and 2
+below are done; start at step 3b.
+
+Run 11: merits confirmed, every FMT\ file goes where it should, VP9MP3
+plays in MP6.4 and the console. WMP7 + VP9MP3 froze twice on a busy
+boot; Dr. Watson caught the start: a page fault in QUARTZ.DLL's RGB
+packing loop writing through a DirectDraw pointer, called from Dusk
+Video delivering a frame. Your lead was the media type change Dusk Video
+sends with the first frame.
+
+Change in 0.1.8: on 9x, Dusk Video only reconnects its output when the
+picture size or aspect ratio changes. Frame rate, interlace and colour
+flag differences no longer trigger a dynamic format change into the
+Color Space Converter / Video Renderer.
+
+DSTEST now prints the connected video type, and the first changed type
+if a change still happens ("connected VIH2: ..." / "first change to").
+
+Steps (-cpu pentium3,+sse2):
+1. DSTEST on the eight MEDIA clips and the six FMT clips. FORMAT_CHANGES
+   video should now be 0. If it is still 1 anywhere, send both VIH lines
+   for that clip: they show which field still differs.
+2. Rebuild run 11's freezing boot: on one fresh 0.1.8 boot, your part 1
+   batch (GPROBE x6, DSTEST x8), two MP6.4 sessions, then WMP7 +
+   VP9MP3.MKV, with Dr. Watson running. Repeat the WMP7 session three
+   times on that boot (and, if time allows, on a second such boot).
+3. Same busy sequence, then WMP7 + MPEG2.MPG and WMP7 + HEVC.MP4 once
+   each, as a wider check.
+
+3b. Run 12 showed the QUARTZ fault is not the first-frame format change
+   (FORMAT_CHANGES is 0 now, the fault stayed: 4 in 10 WMP7 sessions on
+   busy boots, 0 in 16 on light or no-Dusk boots). The fault is in the
+   Color Space Converter writing 16-bit RGB into the Video Renderer's
+   DirectDraw surface. Experiment: repeat the busy boot with the desktop
+   at 24- or 32-bit colour (whatever the Cirrus driver offers; note the
+   mode). Then the Video Renderer can take Dusk Video's RGB32 directly
+   and the Color Space Converter drops out; check that with GPROBE first.
+   Then WMP7 + VP9MP3.MKV and WMP7 + MPEG2.MPG, three times each.
+   If the fault goes away, the fix is for Dusk Video to output 16-bit RGB
+   itself; if it stays, the DirectDraw path itself is the problem.
+
+New in 0.1.9: Dusk Tweak (Start > Programs > Dusk Codec Pack > Dusk
+Tweak, DUSKTWK.EXE in the install folder). Plain Win32/ANSI, no unicows.
+The "leave to Windows" switches now live in HKCU\Software\Dusk\Formats
+(WAV, MP3, MPEG1; 1 = leave to Windows, the default) and the filters read
+them; Dusk Tweak also sets Dusk Splitter's own wav/mp3 format switches.
+4. Dusk Tweak, on the 0.1.9 boot:
+   a) Screenshot of the window. All three filters should show a version.
+   b) Each "Settings..." button opens that filter's property pages.
+   c) "Re-register filters": three "registered" lines.
+   d) Untick WAV, MP3 and MPEG-1, OK. GPROBE FMT\CTRL48.WAV, CTRL.MP3 and
+      CTRL.MPG: now Dusk Splitter / Dusk Audio / Dusk Video. Tick them
+      again, OK, GPROBE again: back to Windows' filters.
+   e) "Open in Media Player": the status line should say 16 of 16.
+      Double-click AV1.MKV in Explorer: MP6.4 opens and plays it. "Undo":
+      back to 0 of 16, and .mkv has no association again.
+   f) "Find broken DirectShow filters" on a stock image: expect "none
+      found". If you can, register a dummy (copy any .ax, regsvr32 it,
+      delete the file) and check it is listed and removed.
+   g) "Reset all Dusk settings": HKCU\Software\LAV and
+      HKCU\Software\Dusk\Formats are gone afterwards.
+   h) Uninstall after (e) with associations on: .mkv should be unassociated
+      and DUSKTWK.EXE removed.
+
+New in 0.1.10: Dusk Info (DUSKINFO.EXE; Start menu, and "Dusk Info" on
+every file's right-click menu). A window over MediaInfoLib 26.12, like
+MediaInfo Lite. It is a large (19 MB) program.
+5. Dusk Info:
+   a) Right-click AV1.MKV > Dusk Info: screenshot of the window. It should
+      list General, Video (AV1, 320x240) and Audio (Opus) sections.
+   b) View > Full details on HEVC10.MKV: more fields; screenshot.
+   c) File > Open on CTRL.MPG and MPEG2.MPG; File > Save as text; Edit >
+      Copy all and paste into Notepad.
+   d) Drop BENCH\H264.MP4 on the window.
+   e) Note how long it takes to start and to show a file in this VM.
+   f) After uninstall, the right-click entry is gone.
+
+Earlier: WAV, MPEG-1 and MP3 are left to Windows (0.1.6)
+-------------------------------------------------------------------
+Change: on 9x, Dusk now stays out of formats Windows plays itself.
+- Dusk Splitter: "wav" and "mp3" are off by default, and an MPEG program
+  stream that holds only MPEG-1 video and MPEG-1 audio (an MPEG-1 system
+  stream) is refused, so DirectShow falls back to the Wave Parser and the
+  MPEG-1 Stream Splitter. MPEG-2 program streams still go to Dusk.
+- Dusk Video / Dusk Audio: refuse MPEG-1 video, MPEG audio layers 1-3
+  and PCM when they come from a splitter other than Dusk's, so Windows'
+  MPEG and audio decoders handle those. From Dusk Splitter (for example
+  MP3 in Matroska) Dusk still decodes them.
+
+Check (fresh 0.1.6 boot): GPROBE each file in FMT\ and report the graph.
+Expected:
+  CTRL48.WAV  Wave Parser -> DirectSound (no Dusk filter)
+  CTRL.MP3    MPEG-1 Stream Splitter -> MPEG Layer-3 / MPEG Audio
+              Decoder -> DirectSound (no Dusk filter)
+  CTRL.MPG    MPEG-1 Stream Splitter -> MPEG Video Decoder / MPEG Audio
+              Decoder (no Dusk filter)
+  MPEG2.MPG   Dusk Splitter -> Dusk Video + Dusk Audio (MPEG-2 + MP2)
+  VP9MP3.MKV  Dusk Splitter -> Dusk Video + Dusk Audio (MP3 from Dusk)
+Then play each once in Media Player 6.4 and WMP7, and run DSTEST on the
+eight MEDIA clips to confirm nothing else changed.
+
+Part B (done in run 9): where do ~460 KB of free RAM per run go?
+---------------------------------------------------
+Run 8: no halts in 82 DirectSound graphs (control or Dusk, either QEMU
+audio backend). Free physical memory fell ~460 KB per DSTEST run on Dusk
+boots and ~43 KB per graph on control boots; arena and page file flat.
+Run 6's normal-mode STRESS (no DirectSound) fell at the same ~460 KB per
+run, so this is probably not the audio path. Most likely it is VCACHE
+keeping pages of the ~30 MB of Dusk DLLs each new process reads, which
+Windows gives back under pressure. This run checks that.
+
+New: MEMPRESS.EXE [MB] commits and touches free RAM + 32 MB (or MB),
+frees it, and prints memory before/touched/after. DSTEST "loadonly"
+loads the three filters and FFmpeg DLLs and exits. LOOP.BAT <outdir>
+<clip> <mode> runs 40 DSTEST runs (mode loadonly, dsound or none) and,
+if D:\MEMPROBE.EXE is on the disk, logs a reading after each.
+
+Steps (one fresh Dusk 0.1.5 boot each, -cpu pentium3,+sse2):
+1. LOOP D:\L1 HEVCOPUS.MKV loadonly, then MEMPRESS > D:\L1\PRESS.TXT,
+   then MEMPROBE once more.
+2. Same with mode none (counting sinks, no DirectSound): LOOP D:\L2 ...
+3. Same with mode dsound: LOOP D:\L3 ...
+If physfree recovers after MEMPRESS in all three, it is cache and there
+is no leak. If loadonly alone shows the slope, it is the DLLs being read.
+If the slope only appears with decoding or dsound, say so; that would be
+worth chasing.
+
+Eighth run: is it Dusk or the VM's sound stack?
+-----------------------------------------------
+Run 7: STRESSD halted the system on the 19th DirectSound playback graph
+of the boot, with no player involved; same ring-0 spin (shared EIPs) as
+run 5. Dusk Audio hands DirectSound plain 16-bit PCM and never changes
+format mid-stream. Missing: the same stress without Dusk.
+
+New in this kit:
+- GPROBE.EXE rebuilt from your gprobe.cpp (now test/gprobe.cpp in the
+  repo, built with w9xcompat) with a "full" mode: GPROBE file full plays
+  to the end.
+- CSTRESS.BAT <outdir>: control stress, no Dusk: warm-up to NUL, then
+  20 x (GPROBE full CTRL\CTRL48.WAV, GPROBE full CTRL\CTRL.MPG); your
+  control clips are in CTRL\.
+- STRESSD.BAT: warm-up run to NUL first (the DDHELP.EXE handle issue).
+
+What to check this run (-cpu pentium3,+sse2):
+1. CSTRESS on a fresh image WITHOUT Dusk (40 graphs). Record any halt
+   and its graph number, with register samples if it halts.
+2. STRESSD on a fresh image with Dusk 0.1.5 (warm-up + 40 graphs), for a
+   clean count on a boot that has done nothing else.
+3. If both hang at a similar point, or both survive: repeat both with a
+   QEMU audio backend that keeps real time (for example -audiodev wav,
+   with path= to a file) instead of -audiodev none. Run 7 showed the
+   ES1370 with the null backend playing about 60x slower than real
+   time, which no real machine does, so the halts may need that state.
+4. Not needed this run: the 80 player sessions.
+
+Seventh run: narrowing down the kernel-level halts
+--------------------------------------------------
+Run 6 showed the lock-object leak was not visible (stress clean on both
+0.1.4 and 0.1.5) and that the slow opens are the VM's DirectSound at
+48 kHz. The halts (3 in ~50 Dusk player sessions, 0 in 20 control
+sessions) all happened while a graph with the DirectSound Renderer was
+being built or torn down. This run tries to pin that down.
+
+New in DSTEST:
+- "DSTEST <filters> <file> dsound": audio goes to the real DirectSound
+  Renderer, on its clock, and the graph is released before exit like a
+  player does. Exit code 0 when the graph completes.
+- Audio format line now shows the format tag, cbSize and (for
+  WAVE_FORMAT_EXTENSIBLE) the channel mask.
+- FORMAT_CHANGES line: how many samples carried a new media type, i.e.
+  how often a decoder changed its output format mid-stream (with the
+  DirectSound Renderer that means re-creating its sound buffer while
+  running, which is a candidate for upsetting a 9x sound driver).
+- STRESSD.BAT <outdir>: 20 x (dsound HEVCOPUS, dsound HEVC10) on one boot.
+
+What to check this run (-cpu pentium3,+sse2):
+1. DSTEST (normal mode) on all eight MEDIA clips: report the audio format
+   lines and FORMAT_CHANGES.
+2. STRESSD on a fresh 0.1.5 boot. Note any halt and at which run. This
+   puts the DirectSound path under the loop without the Video Renderer,
+   Color Space Converter or a player.
+3. If STRESSD is clean: 40 Media Player 6.4 sessions with Dusk clips on
+   one boot with the sound card removed from the VM (-soundhw none, or
+   no -device ES1370), then 40 with the sound card and Microsoft-only
+   files (the longer control). That separates the audio path from the
+   rest of Dusk, and firms up the 0-of-20 control.
+4. If anything halts: the run number, what was on screen, and if you can,
+   the QEMU register samples as in run 5.
+
+Changed in 0.1.5 (sixth run: defaults confirmed, benchmark done with
+your fixed batch, one ring-0 livelock and two blocked WMP7 launches late
+in a busy boot):
+- Suspected cause of the late-boot hangs: w9xcompat's SRW lock and
+  condition variable fallbacks attach a CRITICAL_SECTION (and a semaphore)
+  to each lock and never freed them, because those APIs have no destroy
+  call. FFmpeg and dav1d create and drop locks for every decoder, and on
+  9x each CRITICAL_SECTION also takes an object from the shared system
+  arena that process exit may not return. So every graph leaked system
+  memory for the rest of the boot. Now FFmpeg's and dav1d's
+  pthread_mutex_destroy/pthread_cond_destroy free them. This is a
+  hypothesis: the stress test below is meant to confirm or rule it out.
+- BENCH.BAT is your CALL-based fix (BENCH.BAT + BENCH1.BAT).
+- STRESS.BAT <outdir>: 40 x (DSTEST AV1, DSTEST VP9) on one boot, each a
+  new process; progress in <outdir>\STRESS.TXT.
+- MEDIA\ has four more clips to find what makes the Opus clips slow to
+  open: VP9AAC.MKV (VP9 + AAC), HEVCOPUS.MKV (HEVC + Opus), OPUS.OGG
+  (Opus only), AAC.M4A (AAC only).
+
+What to check this run (one CPU setting is enough; pentium3,+sse2):
+1. A/B stress: on a fresh image install 0.1.4 (SETUP.EXE from the 0.1.4
+   kit), run STRESS D:\S014, note whether and when it hangs, and whether
+   free system resources / memory change (About Windows, or the System
+   Monitor "Kernel" and "Memory Manager" counters if available). Then a
+   fresh image with 0.1.5 and STRESS D:\S015. If neither hangs, add the
+   player sessions: ~15 Media Player sessions on one boot, as in run 5.
+2. Control: the same ~15 player sessions with Microsoft-only files
+   (WAV, MP3, a Windows AVI) and no Dusk installed, to see whether the
+   emulated ES1370 / VM halts on its own.
+3. GPROBE RenderFile timing on all eight 320x240 clips, to see whether
+   the slow opens follow Opus, the VP9/AV1 video, or the container.
+4. BENCH once, for comparison with run 5 (single-threaded decoding was
+   already the default in 0.1.4, so expect the same numbers).
+
+Changed in 0.1.4:
+- Windows 9x defaults: Dusk Video offers YV12 and YUY2 before every
+  other output format (so the Video Renderer can use a DirectDraw YUV
+  overlay where the graphics card has one), decodes with one thread, and
+  Dusk Audio outputs 16-bit integer instead of float. These are defaults:
+  they apply on a fresh install with no saved Dusk/LAV settings.
+- DSTEST prints a TIMING line (decode_seconds, media_seconds, video_fps,
+  speed = media time / decode time; the graph runs with no clock, so this
+  is full decoding speed). "DSTEST <filters> <file> rgb" makes the sink
+  accept only RGB32, to measure the RGB conversion path. The err 126 on
+  the load line is gone.
+- BENCH\ holds 10-second 640x360 25 fps clips: H264.MP4 (H.264 Main +
+  AAC), XVID.AVI (MPEG-4 ASP + MP3), HEVC.MP4, VP9.WEBM, AV1.MKV (Opus).
+  BENCH.BAT <outdir> runs DSTEST on each, YUV and RGB, into
+  <outdir>\Y_<clip>.TXT and R_<clip>.TXT.
+
+What to check this run:
+1. The old 320x240 clips with DSTEST: video format should now read YV12
+   (not NV12; also for HEVC10, dithered to 8-bit), audio 16 bit.
+2. GPROBE RenderFile on each clip: which filters connect now. In this VM
+   (Cirrus, no overlay) the Video Renderer will likely still take RGB32
+   through the Color Space Converter; note what it picks. If QEMU can give
+   a card with a YUV overlay (-vga std or vmware has none on Me as far as
+   I know; skip if not), try it.
+3. BENCH.BAT on both CPU settings (BENCH D:\P3 and BENCH D:\P3SSE2).
+   Timings only compare runs in this emulated VM, so the useful numbers
+   are ratios: YUV vs RGB, P3 vs SSE2, codec vs codec.
+4. Play two clips in each player as a regression check, and watch for
+   the protection error seen once in the fourth run.
+
+Changed in 0.1.3 (third run: everything played on the Pentium III
+pass; with SSE2 both players crashed in LAVVIDEO.AX on pshufb in
+getRGBCoeffs, because the pixel converters were built with SSSE3/SSE4.1
+for whole files):
+- The converters are now built with SSE2 only. The eight *_sse4 functions
+  and convert_rgb48_rgb32_ssse3 carry per-function SSE4.1/SSSE3 targets
+  and are only chosen by LAV's CPU check. A rescan finds SSSE3/SSE4.1 in
+  LAVVideo.ax only in those nine functions.
+- GPROBE.EXE / gprobe.cpp (your RenderFile probe) are included.
+Focus for this run: the -cpu pentium3,+sse2 pass, playing all four clips
+in both players. -cpu pentium3,+sse2 is exactly the case to cover (SSE2
+without SSSE3/SSE4.1, like a Pentium 4 or Athlon 64). Then a quick
+repeat of the plain pentium3 pass to confirm nothing regressed.
+
+Changed in 0.1.2 (second run: filters loaded and registered, but every
+file open failed with EINVAL because 9x rejects MB_ERR_INVALID_CHARS with
+CP_UTF8 - thanks for the diagnosis):
+- w9xcompat now wraps MultiByteToWideChar and WideCharToMultiByte on 9x:
+  for CP_UTF8/CP_UTF7 it checks validity itself (keeping the
+  MB_ERR_INVALID_CHARS / WC_ERR_INVALID_CHARS results callers rely on)
+  and then converts with flags 0. Neither is imported directly any more.
+- FFmpeg's win32_open() now falls back to the ANSI path when the UTF-8
+  conversion fails, instead of returning -1.
+- FPROBE.EXE / fprobe.c (your probe) are included: please run it again
+  first; avformat_open_input should now return 0. Its own two
+  MultiByteToWideChar lines will still show err 1004: FPROBE itself is not
+  linked with w9xcompat, so that is expected.
+
+Changed in 0.1.1 (first run failed to load the filters, error 31):
+the filters no longer import msvcrt *_s functions or Unicode stubs
+directly; w9xcompat now provides strncpy_s, _strlwr_s, _itoa_s, strtok_s,
+wcscat_s, vswprintf_s, sscanf_s, swscanf_s, _stat64, _fstat64, _wstat64,
+SHGetFolderPathW, and routes RegCreateKeyW, RegSetValueW, LoadStringW,
+CreateDialogParamW, InsertMenuItemW, lstrcmpW and PostThreadMessageW
+through unicows.dll. Please rerun your Me and 98 SE import scans too.
+
+Contents
+  SETUP.EXE      installer (ANSI NSIS). Does NOT contain unicows.dll.
+  DSTEST.EXE     console test: Dusk Splitter -> Dusk Video/Audio -> counting
+                 renderers, decodes as fast as possible, prints sample counts
+  MEDIA\         2-second 320x240 clips: AV1.MKV (AV1+Opus), HEVC.MP4
+                 (HEVC+AAC), HEVC10.MKV (10-bit HEVC+FLAC), VP9.WEBM (VP9+Opus)
+
+Steps (Darkside's w9x/vm scripts)
+1. Put this folder and unicows.dll on the transfer disk: vm/mkxfer.sh <dir>.
+2. Boot the VM. Install DirectX 9.0c first: it is required, and stock Me
+   has DirectX 7.1 (4.07.01.3000). Check afterwards in regedit,
+   HKLM\Software\Microsoft\DirectX, Version = 4.09.00.0904. SETUP.EXE /S
+   skips its DirectX warning. If no DirectX 9.0c redistributable is at
+   hand, say so in the report and run the steps anyway on 7.1.
+3. Copy unicows.dll to C:\WINDOWS\SYSTEM if it is not there already.
+4. Install: D:\SETUP.EXE /S  (or run it normally and click through).
+   It installs the filters to C:\Program Files\Dusk Codec Pack\Filters,
+   registers them, and puts the FFmpeg DLLs (*-lav-*.dll) in SYSTEM.
+5. For each clip, in a DOS box:
+     D:\DSTEST.EXE "C:\Program Files\Dusk Codec Pack\Filters" D:\MEDIA\AV1.MKV > D:\AV1.TXT
+   (same for HEVC.MP4, HEVC10.MKV, VP9.WEBM). Also run
+     regsvr32 "C:\Program Files\Dusk Codec Pack\Filters\LAVVideo.ax"
+   and note the message, and check HKCR\CLSID for the three filter CLSIDs
+   (EE30215D-..., E8E73B6B-..., 171252A0-..., B98D13E7-...). Success: the RESULT line shows
+   video_samples=48 or close, and audio_samples above 0, exit code 0.
+6. Open each clip in Windows Media Player (mplayer2.exe and wmplayer.exe if
+   present) and take a screenshot while it plays.
+7. Run steps 5-6 twice: once with QEMU -cpu pentium3 (no SSE2: the baseline
+   Dusk targets) and once with -cpu pentium3,+sse2 (the Darkside default).
+8. If something crashes: set W9XCOMPAT_LOG=1 in AUTOEXEC.BAT, reboot, repeat;
+   collect w9xcompat.log and C:\w9xcrash.txt if they exist. Note any
+   "missing export" or "requires a newer version of Windows" dialogs.
+
+Report back: the four .TXT outputs per CPU setting, screenshots, crash
+details (module + address), and whether setup and the uninstaller worked.

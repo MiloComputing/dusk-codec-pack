@@ -16,8 +16,26 @@ ZLIB_TAG=v1.3.1
 ZENLIB_TAG=v0.4.42
 MEDIAINFOLIB_TAG=v26.12
 
+# Offline: DUSK_SOURCES=/path/dusk-sources.tar.xz ./bootstrap.sh uses the pinned,
+# unpatched trees from that tarball (made with tools/make_sources.sh) instead of
+# cloning. Use it where gitea.1f0.de (LAV's FFmpeg and libbluray) is unreachable.
+fetch_tarball() {
+  tar -xJf "$DUSK_SOURCES"
+  # each tree becomes its own git repo at the pristine state, so
+  # "git -C lavfilters diff --ignore-submodules" still regenerates the patches
+  for d in lavfilters/ffmpeg lavfilters/libbluray thirdparty/src/dav1d lavfilters; do
+    git -C $d init -q && git -C $d add -A >/dev/null 2>&1 &&
+      git -C $d -c user.name=dusk -c user.email=dusk@localhost commit -qm pristine
+  done
+  git -C lavfilters apply ../patches/lavfilters-w9x.patch
+  git -C lavfilters/ffmpeg apply ../../patches/ffmpeg-w9x.patch
+  git -C thirdparty/src/dav1d apply ../../../patches/dav1d-w9x.patch
+  echo "#define LAV_VERSION_BUILD $(cat lavfilters/.dusk_version_build)" > lavfilters/common/includes/version_rev.h
+}
+
 fetch() {
   mkdir -p thirdparty/src
+  if [ -n "$DUSK_SOURCES" ] && [ ! -d lavfilters ]; then fetch_tarball; return; fi
   if [ ! -d lavfilters ]; then
     git clone --filter=blob:none https://github.com/Nevcairiel/LAVFilters lavfilters
     git -C lavfilters checkout -q $LAV_COMMIT
