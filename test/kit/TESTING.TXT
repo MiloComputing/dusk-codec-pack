@@ -9,6 +9,9 @@ is new (formats never tested before).
 
 Thirtieth run (0.1.27)
 ----------------------
+Result (run in the VM session): all four steps pass; every FMT2 format
+decodes and plays. VC-1 still untested.
+
 Changes in Dusk Player (handoff section 8):
 - At the end the time shows the full length (00:00:15 / 00:00:15), and the
   seek bar sits at the end. Before, the clock stopped at the last frame's
