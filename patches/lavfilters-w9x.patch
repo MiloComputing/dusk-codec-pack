@@ -1370,10 +1370,10 @@ index e16a3a92..8d5dd29b 100644
  
      switch (Id)
 diff --git a/decoder/LAVVideo/VideoOutputPin.cpp b/decoder/LAVVideo/VideoOutputPin.cpp
-index 7202a433..e469d858 100644
+index 7202a433..ddae075f 100644
 --- a/decoder/LAVVideo/VideoOutputPin.cpp
 +++ b/decoder/LAVVideo/VideoOutputPin.cpp
-@@ -31,13 +31,188 @@ CVideoOutputPin::~CVideoOutputPin()
+@@ -31,13 +31,196 @@ CVideoOutputPin::~CVideoOutputPin()
  {
  }
  
@@ -1544,9 +1544,17 @@ index 7202a433..e469d858 100644
 +    {
 +        const BITMAPINFOHEADER *bmiNew = nullptr, *bmiCur = nullptr;
 +        RECT rcNew = {}, rcCur = {};
-+        if (DuskVideoFormat(pmt, &bmiNew, &rcNew) && DuskVideoFormat(&m_mt, &bmiCur, &rcCur) &&
-+            (bmiNew->biWidth < bmiCur->biWidth || abs(bmiNew->biHeight) != abs(bmiCur->biHeight)))
-+            return S_FALSE;
++        if (DuskVideoFormat(pmt, &bmiNew, &rcNew) && DuskVideoFormat(&m_mt, &bmiCur, &rcCur))
++        {
++            if (bmiNew->biWidth < bmiCur->biWidth || abs(bmiNew->biHeight) != abs(bmiCur->biHeight))
++                return S_FALSE;
++            // RGB: no other row order or compression either. WMP 7.1 (98 SE,
++            // run 33) asks for top-down RGB555 with BI_BITFIELDS (height
++            // -240); accepted, it showed our bottom-up frames upside down.
++            if (DuskIsRGB(pmt->subtype) && pmt->subtype == m_mt.subtype &&
++                ((bmiNew->biHeight < 0) != (bmiCur->biHeight < 0) || bmiNew->biCompression != bmiCur->biCompression))
++                return S_FALSE;
++        }
 +    }
 +    return CTransformOutputPin::QueryAccept(pmt);
 +}

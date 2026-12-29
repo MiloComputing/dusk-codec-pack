@@ -1,10 +1,30 @@
-Dusk Codec Pack 0.1.28 - test kit (thirty-second run: Me and 98 SE)
-======================================================================
+Dusk Codec Pack 0.1.29 - test kit (thirty-third run: 98 SE with WMP 7.1)
+=========================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
 the w9xcompat layer from Darkside. Do not push, release or publish
 anything. Keep "Turn off monitor" at Never and Automatic Updates off. Only
-Dusk Audio changed.
+Dusk Video changed.
+
+Thirty-third run (0.1.29, 98 SE + WMP 7.1)
+------------------------------------------
+New VM base: 98 SE + DirectX 9.0c + SB16 + WMP 7.1 (Microsoft's mp71.exe,
+SHA-1 c9c863ecbbae042bcd65dc974ed9b1f9a035e9ca).
+
+Found with 0.1.28: WMP 7.1 showed the picture upside down. Its Generic
+Transform Filter asks Dusk Video (QueryAccept) for top-down RGB555 with
+BI_BITFIELDS (height -240); Dusk Video accepted and kept delivering
+bottom-up frames. 0.1.29 refuses, for RGB, any type with another row order
+or compression (as 0.1.26 already refused other sizes). WMP 7.0 on Me
+never asked, so Me was right way up.
+
+Steps (fresh 98 SE + WMP 7.1 image, 800x600 16-bit):
+1. Busy batch (install, GPROBE, DSTEST on 21 clips: as run 32).
+2. WMP 7.1 + VP9MP3.MKV and MPEG2.MPG: right way up (timestamp top left).
+3. Dr. Watson, two MP6.4 sessions, then WMP 7.1 + VP9MP3/MPEG2 five times
+   each via WMPRUN. Goal: picture every time, 0 faults.
+4. WMP 7.1 + DUSK_H264.MP4 and BENCH\HEVC.MP4: picture, scaled.
+5. Me: WMP7 + VP9MP3.MKV and DUSK_H264.MP4 still right way up and shown.
 
 Thirty-first run (0.1.27 on Windows 98 SE, first 98 SE run)
 -----------------------------------------------------------
