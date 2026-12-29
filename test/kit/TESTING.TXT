@@ -28,7 +28,8 @@ Thirty-seventh run (0.1.32, 98 SE) - result
 All pass: install with unicows.dll, DSTEST on 21 clips as in run 34,
 Tweak, Info (folder), Player Help and About boxes, WMP 7.1 (HEVC,
 Theora) and MP6.4 (AV1, AC-3 5.1). Fixed on the way: the Settings
-shortcuts on 9x, the About box focus.
+shortcuts on 9x, the About box focus. Me check with the rebuilt kit:
+shortcut, About boxes, Help, folder, the seven newer clips all pass.
 
 Thirty-sixth run (0.1.31) - result
 ----------------------------------
