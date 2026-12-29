@@ -11,6 +11,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <olectl.h>
 #include <stdio.h>
 #include <math.h>
@@ -24,6 +25,7 @@
 #define REGKEY "Software\\Dusk\\Player"
 #define WM_GRAPHNOTIFY (WM_APP + 1)
 #define WM_DUSK_OPENDONE (WM_APP + 5) // wParam = HRESULT of RenderFile
+#define WM_DUSK_PLNEXT (WM_APP + 40)  // wParam = playlist entry to play (end of the previous one)
 #define TIMER_UI 1
 
 enum { IDC_SEEK = 2001, IDC_VOLUME = 2004, IDC_STATUSBAR };
@@ -35,6 +37,34 @@ static double g_rate = 1.0;
 static HMENU g_menu;
 static std::string g_file;
 static std::vector<std::string> g_recent;
+// MPC-HC's "Remember file position": the last 20 files not played to the end
+struct PosEntry
+{
+    std::string path;
+    LONGLONG pos;
+};
+static std::vector<PosEntry> g_positions;
+static BOOL g_rememberPos = TRUE;
+static BOOL g_keepHistory = TRUE; // Options > Player: keep the recent files list
+static BOOL g_autoZoom = TRUE;    // Options > Playback: size the window to the video on open
+static std::string g_audioRenderer; // Options > Output: by name, "" = DirectShow's choice
+static IBaseFilter *g_audioFilter;  // that renderer while a file opens
+static int g_optPage;               // the Options page shown last
+static IBaseFilter *create_audio_renderer(const std::string &name);
+// Favorites menu: name, file, position (0 = from the start)
+struct FavEntry
+{
+    std::string name, path;
+    LONGLONG pos;
+};
+static std::vector<FavEntry> g_favs;
+// Playlist bar (MPC-HC: Ctrl+7)
+static std::vector<std::string> g_plist;
+static int g_plCur = -1;
+static BOOL g_showPlaylist;
+static HWND g_plbox;
+static LONGLONG g_openSeek = -1; // start position for the file being opened (a favorite), -1 none
+#define PL_H 110
 
 static IGraphBuilder *g_graph;
 static IMediaControl *g_control;
@@ -159,6 +189,44 @@ static void load_settings()
         if (RegQueryValueExA(k, name, NULL, &type, (BYTE *)path, &size) == ERROR_SUCCESS && type == REG_SZ && path[0])
             g_recent.push_back(path);
     }
+    g_rememberPos = reg_dword(k, "RememberPosition", 1);
+    g_keepHistory = reg_dword(k, "KeepHistory", 1);
+    g_autoZoom = reg_dword(k, "AutoZoom", 1);
+    g_optPage = (int)reg_dword(k, "OptionsPage", 0);
+    {
+        char v[256];
+        DWORD size = sizeof v, type = 0;
+        if (RegQueryValueExA(k, "AudioRenderer", NULL, &type, (BYTE *)v, &size) == ERROR_SUCCESS && type == REG_SZ)
+            g_audioRenderer = v;
+    }
+    g_showPlaylist = reg_dword(k, "ShowPlaylist", 0);
+    // "Pos<n>" = "<ms>|<path>", "Fav<n>" = "<ms>\t<name>\t<path>"
+    for (int i = 0; i < 20; i++)
+    {
+        char name[16], v[MAX_PATH + 32];
+        DWORD size = sizeof v, type = 0;
+        _snprintf(name, sizeof name, "Pos%d", i);
+        if (RegQueryValueExA(k, name, NULL, &type, (BYTE *)v, &size) == ERROR_SUCCESS && type == REG_SZ)
+        {
+            char *bar = strchr(v, '|');
+            if (bar && bar[1])
+                g_positions.push_back({bar + 1, (LONGLONG)strtoul(v, NULL, 10) * 10000});
+        }
+    }
+    for (int i = 0; i < 64; i++)
+    {
+        char name[16], v[2 * MAX_PATH + 64];
+        DWORD size = sizeof v, type = 0;
+        _snprintf(name, sizeof name, "Fav%d", i);
+        if (RegQueryValueExA(k, name, NULL, &type, (BYTE *)v, &size) != ERROR_SUCCESS || type != REG_SZ)
+            break;
+        char *t1 = strchr(v, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+        if (t1 && t2 && t2[1])
+        {
+            *t1 = *t2 = 0;
+            g_favs.push_back({t1 + 1, t2 + 1, (LONGLONG)strtoul(v, NULL, 10) * 10000});
+        }
+    }
     RegCloseKey(k);
 }
 
@@ -195,11 +263,46 @@ static void save_settings()
         else
             RegDeleteValueA(k, name);
     }
+    v = g_rememberPos; RegSetValueExA(k, "RememberPosition", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    v = g_keepHistory; RegSetValueExA(k, "KeepHistory", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    v = g_autoZoom; RegSetValueExA(k, "AutoZoom", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    v = (DWORD)g_optPage; RegSetValueExA(k, "OptionsPage", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    RegSetValueExA(k, "AudioRenderer", 0, REG_SZ, (const BYTE *)g_audioRenderer.c_str(), (DWORD)g_audioRenderer.size() + 1);
+    v = g_showPlaylist; RegSetValueExA(k, "ShowPlaylist", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    for (int i = 0; i < 20; i++)
+    {
+        char name[16], val[MAX_PATH + 32];
+        _snprintf(name, sizeof name, "Pos%d", i);
+        if (i < (int)g_positions.size())
+        {
+            _snprintf(val, sizeof val, "%lu|%s", (unsigned long)(g_positions[i].pos / 10000), g_positions[i].path.c_str());
+            val[sizeof val - 1] = 0;
+            RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)val, (DWORD)strlen(val) + 1);
+        }
+        else
+            RegDeleteValueA(k, name);
+    }
+    for (int i = 0; i < 64; i++)
+    {
+        char name[16], val[2 * MAX_PATH + 64];
+        _snprintf(name, sizeof name, "Fav%d", i);
+        if (i < (int)g_favs.size())
+        {
+            _snprintf(val, sizeof val, "%lu\t%s\t%s", (unsigned long)(g_favs[i].pos / 10000), g_favs[i].name.c_str(),
+                      g_favs[i].path.c_str());
+            val[sizeof val - 1] = 0;
+            RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)val, (DWORD)strlen(val) + 1);
+        }
+        else
+            RegDeleteValueA(k, name);
+    }
     RegCloseKey(k);
 }
 
 static void add_recent(const std::string &path)
 {
+    if (!g_keepHistory)
+        return;
     for (size_t i = 0; i < g_recent.size(); i++)
         if (!lstrcmpiA(g_recent[i].c_str(), path.c_str()))
         {
@@ -428,6 +531,7 @@ static void update_checks()
     CheckMenuItem(g_menu, ID_ASPECTRATIO_4_3, g_aspect == 1 ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_ASPECTRATIO_16_9, g_aspect == 2 ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_PLAY_REPEAT_ONEFILE, g_repeat ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(g_menu, ID_VIEW_PLAYLIST, g_showPlaylist ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_VOLUME_MUTE, g_muted ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_VIEW_ZOOM_50, g_zoomSel == 50 ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_VIEW_ZOOM_100, g_zoomSel == 100 ? MF_CHECKED : MF_UNCHECKED);
@@ -824,6 +928,14 @@ static void layout()
         y -= sr.bottom - sr.top;
     }
     ShowWindow(g_status, status ? SW_SHOW : SW_HIDE);
+    BOOL pl = g_showPlaylist && !g_fullscreen && g_plbox;
+    if (pl)
+    {
+        y -= PL_H;
+        MoveWindow(g_plbox, 0, y, w, PL_H, TRUE);
+    }
+    if (g_plbox)
+        ShowWindow(g_plbox, pl ? SW_SHOW : SW_HIDE);
     if (ctrl)
     {
         y -= CTRL_H;
@@ -878,6 +990,18 @@ static void zoom(int pct)
     }
     w = MulDiv(w, pct, 100);
     h = MulDiv(h, pct, 100);
+    // a fixed zoom that does not fit is cut down to fit, as MPC-HC does (run
+    // 35: 640x360 at 100% with the playlist put the status bar under the
+    // taskbar on 800x600)
+    {
+        int mw = (work.right - work.left) - extraW, mh = (work.bottom - work.top) - extraH;
+        if (mw > 0 && mh > 0 && (w > mw || h > mh))
+        {
+            int f = std::min(MulDiv(mw, 1000, w), MulDiv(mh, 1000, h));
+            w = MulDiv(w, f, 1000);
+            h = MulDiv(h, f, 1000);
+        }
+    }
     // keep the whole window on the work area (a saved position can put a
     // larger video past the bottom of an 800x600 screen)
     int ww = w + extraW, wh = h + extraH, x = win.left, y = win.top;
@@ -1242,8 +1366,37 @@ static void wait_open_thread()
         ;
 }
 
+// Remember where the current file was left (MPC-HC: "Remember file position").
+// Played to the end, or left in the first or last 5 s: forget it.
+static void remember_current()
+{
+    if (g_file.empty())
+        return;
+    for (size_t i = 0; i < g_positions.size(); i++)
+        if (!lstrcmpiA(g_positions[i].path.c_str(), g_file.c_str()))
+        {
+            g_positions.erase(g_positions.begin() + i);
+            break;
+        }
+    LONGLONG pos = g_lastPos;
+    if (!g_rememberPos || g_ended || pos < 50000000 || (g_duration > 0 && pos > g_duration - 50000000))
+        return;
+    g_positions.insert(g_positions.begin(), {g_file, pos});
+    if (g_positions.size() > 20)
+        g_positions.resize(20);
+}
+
+static LONGLONG remembered_pos(const std::string &path)
+{
+    for (size_t i = 0; i < g_positions.size(); i++)
+        if (!lstrcmpiA(g_positions[i].path.c_str(), path.c_str()))
+            return g_positions[i].pos;
+    return 0;
+}
+
 static void close_media()
 {
+    remember_current();
     KillTimer(g_main, TIMER_UI);
     if (g_openThread)
         wait_open_thread();
@@ -1303,6 +1456,28 @@ static void close_media()
     build_audio_menu();
     build_filter_menu();
     apply_ontop(FALSE);
+}
+
+// any of the filter's pins connected
+static BOOL filter_connected(IBaseFilter *f)
+{
+    IEnumPins *e = NULL;
+    BOOL c = FALSE;
+    if (f && SUCCEEDED(f->EnumPins(&e)) && e)
+    {
+        IPin *p = NULL, *peer = NULL;
+        while (!c && e->Next(1, &p, NULL) == S_OK)
+        {
+            if (SUCCEEDED(p->ConnectedTo(&peer)) && peer)
+            {
+                peer->Release();
+                c = TRUE;
+            }
+            p->Release();
+        }
+        e->Release();
+    }
+    return c;
 }
 
 static BOOL renderer_connected()
@@ -1383,6 +1558,10 @@ static BOOL open_media(const std::string &path)
         // in the graph before rendering, so DirectShow connects video to it
         // instead of adding Windows' Video Renderer
         g_graph->AddFilter(g_renderer, L"Dusk Video Renderer");
+        // the audio renderer chosen in Options > Output, in the graph first
+        // for the same reason
+        if (!g_audioRenderer.empty() && (g_audioFilter = create_audio_renderer(g_audioRenderer)) != NULL)
+            g_graph->AddFilter(g_audioFilter, widen(g_audioRenderer).c_str());
         g_opening = path;
         DWORD id;
         g_openThread = CreateThread(NULL, 0, open_thread, new std::wstring(widen(path)), 0, &id);
@@ -1418,9 +1597,23 @@ static void finish_open(HRESULT hr)
         char m[MAX_PATH + 128];
         _snprintf(m, sizeof m, "Cannot play this file:\n%s\n\n(error 0x%08lX)", path.c_str(), (unsigned long)hr);
         m[sizeof m - 1] = 0;
+        g_openSeek = -1;
+        if (g_audioFilter)
+        {
+            g_audioFilter->Release();
+            g_audioFilter = NULL;
+        }
         close_media();
         msgbox(m);
         return;
+    }
+    if (g_audioFilter)
+    {
+        // not used (no audio): out of the graph, so it is not its clock
+        if (!filter_connected(g_audioFilter))
+            g_graph->RemoveFilter(g_audioFilter);
+        g_audioFilter->Release();
+        g_audioFilter = NULL;
     }
     if (!renderer_connected())
     {
@@ -1448,9 +1641,19 @@ static void finish_open(HRESULT hr)
     build_filter_menu();
     apply_volume();
     set_title();
-    if (g_renderer && !IsZoomed(g_main) && !g_fullscreen)
+    if (g_renderer && g_autoZoom && !IsZoomed(g_main) && !g_fullscreen)
         zoom(g_zoomSel); // the video size is known once the renderer is connected
     update_toolbar_enabled(TRUE, g_renderer != NULL, TRUE);
+    // a favorite's position, else where this file was left last time
+    LONGLONG start = g_openSeek >= 0 ? g_openSeek : g_rememberPos ? remembered_pos(path) : 0;
+    g_openSeek = -1;
+    if (start > 0 && (g_duration <= 0 || start < g_duration))
+    {
+        seek_to(start);
+        // the graph is stopped: no flush reaches the renderer, so the
+        // "Seeking..." wait for one would last its full minute (run 35)
+        g_seekPending = FALSE;
+    }
     play();
     SetTimer(g_main, TIMER_UI, 250, NULL);
 }
@@ -1564,6 +1767,13 @@ static void end_of_file()
         play();
         return;
     }
+    if (g_plCur >= 0 && g_plCur + 1 < (int)g_plist.size())
+    {
+        // the next playlist entry (posted: not from inside the event handler)
+        g_ended = TRUE;
+        PostMessageA(g_main, WM_DUSK_PLNEXT, (WPARAM)(g_plCur + 1), 0);
+        return;
+    }
     if (g_renderer)
         g_renderer->CancelStep();
     graph_post(G_PAUSE, 0, 1.0, "Finished");
@@ -1674,15 +1884,141 @@ static void update_ui()
     set_status_time(line);
 }
 
-// Next/previous media file in the same folder, by name.
-static void open_neighbour(int dir)
+// ---- playlist (MPC-HC's Playlist bar) ----
+static BOOL is_playlist_file(const std::string &path)
 {
-    if (g_file.empty())
+    const char *e = strrchr(path.c_str(), '.');
+    return e && (!lstrcmpiA(e, ".m3u") || !lstrcmpiA(e, ".m3u8") || !lstrcmpiA(e, ".pls"));
+}
+
+static std::string base_name(const std::string &path)
+{
+    size_t s = path.find_last_of("\\/");
+    return s == std::string::npos ? path : path.substr(s + 1);
+}
+
+// relative entries are relative to the playlist's folder
+static std::string resolve_entry(const std::string &dir, std::string e)
+{
+    while (!e.empty() && (e[e.size() - 1] == '\r' || e[e.size() - 1] == '\n' || e[e.size() - 1] == ' '))
+        e.erase(e.size() - 1);
+    size_t s = 0;
+    while (s < e.size() && (e[s] == ' ' || e[s] == '\t'))
+        s++;
+    e = e.substr(s);
+    for (size_t i = 0; i < e.size(); i++)
+        if (e[i] == '/')
+            e[i] = '\\';
+    if (e.empty() || (e.size() > 1 && e[1] == ':') || (e.size() > 1 && e[0] == '\\' && e[1] == '\\'))
+        return e;
+    if (e[0] == '\\')
+        return dir.substr(0, 2) + e; // same drive
+    return dir + e;
+}
+
+static std::vector<std::string> read_playlist(const std::string &path)
+{
+    std::vector<std::string> out;
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f)
+        return out;
+    std::string dir = path.substr(0, path.find_last_of('\\') + 1);
+    BOOL pls = !lstrcmpiA(strrchr(path.c_str(), '.'), ".pls");
+    char line[2 * MAX_PATH];
+    BOOL first = TRUE;
+    while (fgets(line, sizeof line, f))
+    {
+        char *l = line;
+        if (first && (BYTE)l[0] == 0xEF && (BYTE)l[1] == 0xBB && (BYTE)l[2] == 0xBF)
+            l += 3; // UTF-8 BOM
+        first = FALSE;
+        if (pls)
+        {
+            // FileN=path
+            if (_strnicmp(l, "File", 4) == 0 && isdigit((BYTE)l[4]))
+            {
+                char *eq = strchr(l, '=');
+                if (eq)
+                {
+                    std::string e = resolve_entry(dir, eq + 1);
+                    if (!e.empty())
+                        out.push_back(e);
+                }
+            }
+        }
+        else if (l[0] != '#')
+        {
+            std::string e = resolve_entry(dir, l);
+            if (!e.empty())
+                out.push_back(e);
+        }
+    }
+    fclose(f);
+    return out;
+}
+
+static BOOL write_playlist(const std::string &path)
+{
+    FILE *f = fopen(path.c_str(), "wb");
+    if (!f)
+        return FALSE;
+    const char *e = strrchr(path.c_str(), '.');
+    if (e && !lstrcmpiA(e, ".pls"))
+    {
+        fprintf(f, "[playlist]\r\n");
+        for (size_t i = 0; i < g_plist.size(); i++)
+            fprintf(f, "File%u=%s\r\nTitle%u=%s\r\n", (unsigned)(i + 1), g_plist[i].c_str(), (unsigned)(i + 1),
+                    base_name(g_plist[i]).c_str());
+        fprintf(f, "NumberOfEntries=%u\r\nVersion=2\r\n", (unsigned)g_plist.size());
+    }
+    else
+    {
+        fprintf(f, "#EXTM3U\r\n");
+        for (size_t i = 0; i < g_plist.size(); i++)
+            fprintf(f, "%s\r\n", g_plist[i].c_str());
+    }
+    BOOL ok = !ferror(f);
+    fclose(f);
+    return ok;
+}
+
+static void pl_refresh()
+{
+    if (!g_plbox)
         return;
+    SendMessageA(g_plbox, WM_SETREDRAW, FALSE, 0);
+    SendMessageA(g_plbox, LB_RESETCONTENT, 0, 0);
+    for (size_t i = 0; i < g_plist.size(); i++)
+    {
+        char line[MAX_PATH + 16];
+        _snprintf(line, sizeof line, "%s%u. %s", (int)i == g_plCur ? "> " : "   ", (unsigned)(i + 1),
+                  base_name(g_plist[i]).c_str());
+        line[sizeof line - 1] = 0;
+        SendMessageA(g_plbox, LB_ADDSTRING, 0, (LPARAM)line);
+    }
+    if (g_plCur >= 0 && g_plCur < (int)g_plist.size())
+        SendMessageA(g_plbox, LB_SETCURSEL, (WPARAM)g_plCur, 0);
+    SendMessageA(g_plbox, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(g_plbox, NULL, TRUE);
+}
+
+static void play_entry(int n)
+{
+    if (n < 0 || n >= (int)g_plist.size())
+        return;
+    g_plCur = n;
+    pl_refresh();
+    open_media(std::string(g_plist[n]));
+}
+
+// The media files in a folder, by name (not the folders under it).
+static std::vector<std::string> folder_media(std::string folder)
+{
     static const char *exts[] = {".mkv", ".mka", ".webm", ".mp4", ".m4a", ".m4v", ".mov", ".avi", ".mpg", ".mpeg",
                                  ".vob", ".ts",  ".m2ts", ".flv", ".ogg", ".ogv", ".opus", ".flac", ".mp3", ".wav",
                                  ".wma", ".wmv", ".asf",  ".3gp"};
-    std::string folder = g_file.substr(0, g_file.rfind('\\') + 1);
+    if (folder.empty() || folder[folder.size() - 1] != '\\')
+        folder += '\\';
     std::vector<std::string> files;
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA((folder + "*.*").c_str(), &fd);
@@ -1704,12 +2040,366 @@ static void open_neighbour(int dir)
     }
     std::sort(files.begin(), files.end(),
               [](const std::string &x, const std::string &y) { return lstrcmpiA(x.c_str(), y.c_str()) < 0; });
+    return files;
+}
+
+// A file the user opened (dialog, recent list, drop, command line, a
+// favorite): like MPC-HC, it replaces the playlist; a .m3u/.pls file loads
+// as the playlist and plays from its first entry.
+static void open_user(const std::string &path)
+{
+    DWORD attr = GetFileAttributesA(path.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        // a folder: its media files as the playlist, as MPC-HC does (run 34
+        // passed "C:\\" and got "Cannot play this file", error 0x80070005)
+        std::vector<std::string> items = folder_media(path);
+        if (items.empty())
+        {
+            std::string m = "There are no media files in this folder:\n" + path;
+            msgbox(m.c_str());
+            return;
+        }
+        g_plist = items;
+        play_entry(0);
+        return;
+    }
+    if (is_playlist_file(path))
+    {
+        std::vector<std::string> items = read_playlist(path);
+        if (items.empty())
+        {
+            std::string m = (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES ? "Cannot open this playlist:\n"
+                                                                                       : "This playlist has no entries:\n") +
+                            path;
+            msgbox(m.c_str());
+            return;
+        }
+        g_plist = items;
+        play_entry(0);
+        return;
+    }
+    g_plist.assign(1, path);
+    g_plCur = 0;
+    pl_refresh();
+    open_media(path);
+}
+
+static void open_user_many(const std::vector<std::string> &files)
+{
+    if (files.size() == 1 || (files.size() > 0 && is_playlist_file(files[0])))
+    {
+        open_user(files[0]);
+        return;
+    }
+    if (files.empty())
+        return;
+    g_plist = files;
+    play_entry(0);
+}
+
+static const char *MEDIA_FILTER =
+    "Media files\0*.mkv;*.mka;*.webm;*.mp4;*.m4a;*.m4v;*.mov;*.avi;*.mpg;*.mpeg;*.vob;*.ts;*.m2ts;"
+    "*.flv;*.ogg;*.ogv;*.opus;*.flac;*.mp3;*.wav;*.wma;*.wmv;*.asf;*.3gp;*.m3u;*.m3u8;*.pls\0"
+    "Playlists (*.m3u, *.pls)\0*.m3u;*.m3u8;*.pls\0All files\0*.*\0";
+
+// Add files to the playlist (multiple selection)
+static void pl_add_dialog()
+{
+    std::vector<char> buf(16384, 0);
+    OPENFILENAMEA ofn;
+    ZeroMemory(&ofn, sizeof ofn);
+    ofn.lStructSize = OPENFILENAME_SIZE_VERSION_400A;
+    ofn.hwndOwner = g_main;
+    ofn.lpstrFilter = MEDIA_FILTER;
+    ofn.lpstrFile = &buf[0];
+    ofn.nMaxFile = (DWORD)buf.size();
+    ofn.lpstrTitle = "Add to Playlist";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+    if (!GetOpenFileNameA(&ofn))
+        return;
+    std::vector<std::string> add;
+    const char *p = &buf[0];
+    std::string first = p;
+    p += first.size() + 1;
+    if (!*p)
+        add.push_back(first); // one file: the whole path
+    else
+    {
+        std::string dir = first;
+        if (!dir.empty() && dir[dir.size() - 1] != '\\')
+            dir += '\\';
+        while (*p)
+        {
+            add.push_back(dir + p);
+            p += strlen(p) + 1;
+        }
+    }
+    size_t firstNew = g_plist.size();
+    for (size_t i = 0; i < add.size(); i++)
+    {
+        if (is_playlist_file(add[i]))
+        {
+            std::vector<std::string> items = read_playlist(add[i]);
+            g_plist.insert(g_plist.end(), items.begin(), items.end());
+        }
+        else
+            g_plist.push_back(add[i]);
+    }
+    pl_refresh();
+    if (g_file.empty() && g_opening.empty() && firstNew < g_plist.size())
+        play_entry((int)firstNew);
+}
+
+static void pl_remove(int n)
+{
+    if (n < 0 || n >= (int)g_plist.size())
+        return;
+    g_plist.erase(g_plist.begin() + n);
+    if (n < g_plCur)
+        g_plCur--;
+    else if (n == g_plCur)
+        g_plCur = -1; // keeps playing, but no longer in the list
+    pl_refresh();
+    if (n < (int)g_plist.size())
+        SendMessageA(g_plbox, LB_SETCURSEL, (WPARAM)n, 0);
+}
+
+static void pl_save_dialog()
+{
+    if (g_plist.empty())
+        return;
+    char file[MAX_PATH] = "Playlist.m3u";
+    OPENFILENAMEA ofn;
+    ZeroMemory(&ofn, sizeof ofn);
+    ofn.lStructSize = OPENFILENAME_SIZE_VERSION_400A;
+    ofn.hwndOwner = g_main;
+    ofn.lpstrFilter = "M3U playlist (*.m3u)\0*.m3u\0PLS playlist (*.pls)\0*.pls\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = sizeof file;
+    // no lpstrDefExt: 98's dialog added ".m3u" to "TEST2.PLS" (run 35), as
+    // .pls is not a type Windows knows; the extension is added here instead
+    ofn.lpstrTitle = "Save Playlist";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST;
+    if (!GetSaveFileNameA(&ofn))
+        return;
+    std::string path = file;
+    // the type chosen in the dialog decides when the name has no playlist extension
+    const char *e = strrchr(file, '.');
+    if (!e || (lstrcmpiA(e, ".pls") && lstrcmpiA(e, ".m3u") && lstrcmpiA(e, ".m3u8")))
+    {
+        path += ofn.nFilterIndex == 2 ? ".pls" : ".m3u";
+        if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            std::string q = path + " already exists.\nDo you want to replace it?";
+            if (MessageBoxA(g_main, q.c_str(), "Save Playlist", MB_YESNO | MB_ICONEXCLAMATION) != IDYES)
+                return;
+        }
+    }
+    if (!write_playlist(path))
+    {
+        std::string m = "Could not save the playlist:\n" + path;
+        msgbox(m.c_str());
+    }
+}
+
+static void pl_open_dialog()
+{
+    char file[MAX_PATH] = "";
+    OPENFILENAMEA ofn;
+    ZeroMemory(&ofn, sizeof ofn);
+    ofn.lStructSize = OPENFILENAME_SIZE_VERSION_400A;
+    ofn.hwndOwner = g_main;
+    ofn.lpstrFilter = "Playlists (*.m3u, *.pls)\0*.m3u;*.m3u8;*.pls\0All files\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = sizeof file;
+    ofn.lpstrTitle = "Open Playlist";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+    if (GetOpenFileNameA(&ofn))
+        open_user(file);
+}
+
+static WNDPROC g_plboxProc;
+
+static LRESULT CALLBACK plbox_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_KEYDOWN && wp == VK_DELETE)
+    {
+        pl_remove((int)SendMessageA(hwnd, LB_GETCURSEL, 0, 0));
+        return 0;
+    }
+    if (msg == WM_KEYDOWN && wp == VK_RETURN)
+    {
+        play_entry((int)SendMessageA(hwnd, LB_GETCURSEL, 0, 0));
+        return 0;
+    }
+    if (msg == WM_RBUTTONDOWN)
+    {
+        // select the line under the pointer first, as Explorer does
+        LRESULT r = SendMessageA(hwnd, LB_ITEMFROMPOINT, 0, lp);
+        if (HIWORD(r) == 0)
+            SendMessageA(hwnd, LB_SETCURSEL, LOWORD(r), 0);
+        return 0;
+    }
+    if (msg == WM_RBUTTONUP || msg == WM_CONTEXTMENU)
+    {
+        POINT pt;
+        GetCursorPos(&pt);
+        BOOL sel = SendMessageA(hwnd, LB_GETCURSEL, 0, 0) != LB_ERR;
+        HMENU m = CreatePopupMenu();
+        AppendMenuA(m, MF_STRING | (sel ? 0 : MF_GRAYED), ID_PL_PLAY, "&Play");
+        AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(m, MF_STRING, ID_PL_ADD, "&Add File...");
+        AppendMenuA(m, MF_STRING | (sel ? 0 : MF_GRAYED), ID_PL_REMOVE, "&Remove\tDel");
+        AppendMenuA(m, MF_STRING | (g_plist.empty() ? MF_GRAYED : 0), ID_PL_CLEAR, "&Clear");
+        AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(m, MF_STRING, ID_PL_OPEN, "&Open Playlist...");
+        AppendMenuA(m, MF_STRING | (g_plist.empty() ? MF_GRAYED : 0), ID_PL_SAVE, "&Save Playlist...");
+        TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_main, NULL);
+        DestroyMenu(m);
+        return 0;
+    }
+    return CallWindowProcA(g_plboxProc, hwnd, msg, wp, lp);
+}
+
+// ---- favorites ----
+static HMENU g_favMenu;
+
+static void build_fav_menu()
+{
+    if (!g_favMenu)
+        return;
+    // keep "Add", "Organize" and the separator
+    while (GetMenuItemCount(g_favMenu) > 3)
+        DeleteMenu(g_favMenu, 3, MF_BYPOSITION);
+    if (g_favs.empty())
+        AppendMenuA(g_favMenu, MF_STRING | MF_GRAYED, ID_FAVORITES, "(none)");
+    for (size_t i = 0; i < g_favs.size() && i < 64; i++)
+    {
+        char label[MAX_PATH + 32], t[32] = "";
+        if (g_favs[i].pos > 0)
+        {
+            format_time(g_favs[i].pos, t, sizeof t);
+            _snprintf(label, sizeof label, "%s\t%s", g_favs[i].name.c_str(), t);
+        }
+        else
+            _snprintf(label, sizeof label, "%s", g_favs[i].name.c_str());
+        label[sizeof label - 1] = 0;
+        AppendMenuA(g_favMenu, MF_STRING, ID_FAV_FIRST + (UINT)i, label);
+    }
+    EnableMenuItem(g_favMenu, ID_FAVORITES_ADD, MF_BYCOMMAND | (g_file.empty() ? MF_GRAYED : MF_ENABLED));
+    EnableMenuItem(g_favMenu, ID_FAVORITES_ORGANIZE, MF_BYCOMMAND | (g_favs.empty() ? MF_GRAYED : MF_ENABLED));
+}
+
+static INT_PTR CALLBACK favadd_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
+{
+    if (msg == WM_INITDIALOG)
+    {
+        SetDlgItemTextA(dlg, IDC_FAV_NAME, base_name(g_file).c_str());
+        CheckDlgButton(dlg, IDC_FAV_POS, BST_CHECKED);
+        return TRUE;
+    }
+    if (msg == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL))
+    {
+        if (LOWORD(wp) == IDOK && !g_file.empty())
+        {
+            char name[MAX_PATH];
+            GetDlgItemTextA(dlg, IDC_FAV_NAME, name, sizeof name);
+            for (char *q = name; *q; q++)
+                if (*q == '\t')
+                    *q = ' ';
+            if (!name[0])
+                lstrcpynA(name, base_name(g_file).c_str(), sizeof name);
+            // at the end: from the start next time, as a remembered position would
+            LONGLONG pos = IsDlgButtonChecked(dlg, IDC_FAV_POS) == BST_CHECKED && !g_ended ? g_lastPos : 0;
+            if (g_favs.size() < 64)
+                g_favs.push_back({name, g_file, pos});
+        }
+        EndDialog(dlg, LOWORD(wp));
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void favorg_fill(HWND dlg, int sel)
+{
+    HWND l = GetDlgItem(dlg, IDC_FAV_LIST);
+    SendMessageA(l, LB_RESETCONTENT, 0, 0);
+    for (size_t i = 0; i < g_favs.size(); i++)
+        SendMessageA(l, LB_ADDSTRING, 0, (LPARAM)g_favs[i].name.c_str());
+    if (sel >= 0 && sel < (int)g_favs.size())
+        SendMessageA(l, LB_SETCURSEL, (WPARAM)sel, 0);
+}
+
+static INT_PTR CALLBACK favorg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
+{
+    if (msg == WM_INITDIALOG)
+    {
+        favorg_fill(dlg, 0);
+        return TRUE;
+    }
+    if (msg == WM_COMMAND)
+    {
+        int sel = (int)SendDlgItemMessageA(dlg, IDC_FAV_LIST, LB_GETCURSEL, 0, 0);
+        switch (LOWORD(wp))
+        {
+        case IDC_FAV_DELETE:
+            if (sel >= 0 && sel < (int)g_favs.size())
+            {
+                g_favs.erase(g_favs.begin() + sel);
+                favorg_fill(dlg, sel < (int)g_favs.size() ? sel : sel - 1);
+            }
+            return TRUE;
+        case IDC_FAV_UP:
+            if (sel > 0 && sel < (int)g_favs.size())
+            {
+                std::swap(g_favs[sel], g_favs[sel - 1]);
+                favorg_fill(dlg, sel - 1);
+            }
+            return TRUE;
+        case IDC_FAV_DOWN:
+            if (sel >= 0 && sel + 1 < (int)g_favs.size())
+            {
+                std::swap(g_favs[sel], g_favs[sel + 1]);
+                favorg_fill(dlg, sel + 1);
+            }
+            return TRUE;
+        case IDOK:
+        case IDCANCEL:
+            EndDialog(dlg, IDOK);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+// Next/previous: in the playlist when it holds more than one file, else
+// the next/previous media file in the same folder (MPC-HC does both).
+static void open_neighbour(int dir);
+static void navigate(int dir)
+{
+    if (g_plist.size() > 1)
+    {
+        int n = (g_plCur >= 0 ? g_plCur : 0) + dir;
+        if (n >= 0 && n < (int)g_plist.size())
+            play_entry(n);
+        return;
+    }
+    open_neighbour(dir);
+}
+
+// Next/previous media file in the same folder, by name.
+static void open_neighbour(int dir)
+{
+    if (g_file.empty())
+        return;
+    std::vector<std::string> files = folder_media(g_file.substr(0, g_file.rfind('\\')));
     for (size_t i = 0; i < files.size(); i++)
         if (!lstrcmpiA(files[i].c_str(), g_file.c_str()))
         {
             long j = (long)i + dir;
             if (j >= 0 && j < (long)files.size())
-                open_media(files[j]);
+                open_user(files[j]);
             return;
         }
 }
@@ -1721,13 +2411,12 @@ static void open_dialog()
     ZeroMemory(&ofn, sizeof ofn);
     ofn.lStructSize = OPENFILENAME_SIZE_VERSION_400A;
     ofn.hwndOwner = g_main;
-    ofn.lpstrFilter = "Media files\0*.mkv;*.mka;*.webm;*.mp4;*.m4a;*.m4v;*.mov;*.avi;*.mpg;*.mpeg;*.vob;*.ts;*.m2ts;"
-                      "*.flv;*.ogg;*.ogv;*.opus;*.flac;*.mp3;*.wav;*.wma;*.wmv;*.asf;*.3gp\0All files\0*.*\0";
+    ofn.lpstrFilter = MEDIA_FILTER;
     ofn.lpstrFile = file;
     ofn.nMaxFile = sizeof file;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
     if (GetOpenFileNameA(&ofn))
-        open_media(file);
+        open_user(file);
 }
 
 static LONGLONG parse_time(const char *s)
@@ -1782,13 +2471,577 @@ static void run_tool(const char *exe, const std::string &arg)
     }
 }
 
+// ---- Options dialog (MPC-HC's Options tree, with the pages that apply) ----
+
+// file types, as Dusk Tweak's list; the same ProgID and backup key, so Dusk
+// Tweak's Undo and the uninstaller put back what these change
+static const struct
+{
+    const char *ext, *desc;
+} FORMATS[] = {{".mkv", "Matroska video"}, {".mka", "Matroska audio"}, {".webm", "WebM video"},
+               {".mp4", "MPEG-4 video"},   {".m4a", "MPEG-4 audio"},   {".m4v", "MPEG-4 video"},
+               {".mov", "QuickTime movie"}, {".flv", "Flash video"},   {".ogg", "Ogg audio"},
+               {".ogv", "Ogg video"},       {".opus", "Opus audio"},   {".flac", "FLAC audio"},
+               {".ts", "MPEG transport stream"}, {".m2ts", "Blu-ray stream"}, {".vob", "DVD video"},
+               {".3gp", "3GP video"}};
+#define NFORMATS (sizeof FORMATS / sizeof FORMATS[0])
+#define DUSK_PROGID "DuskCodecPack.Media"
+#define ASSOC_BACKUP "Software\\Dusk\\Associations"
+#ifndef LVS_EX_CHECKBOXES
+#define LVS_EX_CHECKBOXES 0x00000004
+#endif
+#ifndef LVS_EX_FULLROWSELECT
+#define LVS_EX_FULLROWSELECT 0x00000020
+#endif
+#ifndef LVM_SETEXTENDEDLISTVIEWSTYLE
+#define LVM_SETEXTENDEDLISTVIEWSTYLE (LVM_FIRST + 54)
+#endif
+
+static BOOL reg_str(HKEY root, const char *path, const char *name, char *out, DWORD size)
+{
+    HKEY k;
+    out[0] = 0;
+    if (RegOpenKeyExA(root, path, 0, KEY_READ, &k) != ERROR_SUCCESS)
+        return FALSE;
+    DWORD type = 0;
+    LONG r = RegQueryValueExA(k, name, NULL, &type, (BYTE *)out, &size);
+    RegCloseKey(k);
+    if (r != ERROR_SUCCESS || type != REG_SZ)
+    {
+        out[0] = 0;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void reg_put_str(HKEY root, const char *path, const char *name, const char *v)
+{
+    HKEY k;
+    if (RegCreateKeyExA(root, path, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL) == ERROR_SUCCESS)
+    {
+        RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)strlen(v) + 1);
+        RegCloseKey(k);
+    }
+}
+
+static BOOL format_associated(int i)
+{
+    char cls[128];
+    return reg_str(HKEY_CLASSES_ROOT, FORMATS[i].ext, NULL, cls, sizeof cls) && !lstrcmpiA(cls, DUSK_PROGID);
+}
+
+static void set_format(int i, BOOL on)
+{
+    const char *ext = FORMATS[i].ext;
+    char cls[128], prev[128];
+    BOOL now = format_associated(i);
+    if (on && !now)
+    {
+        char exe[MAX_PATH], v[MAX_PATH + 16];
+        GetModuleFileNameA(NULL, exe, sizeof exe);
+        _snprintf(v, sizeof v, "\"%s\" \"%%1\"", exe);
+        v[sizeof v - 1] = 0;
+        reg_put_str(HKEY_CLASSES_ROOT, DUSK_PROGID "\\shell\\open\\command", NULL, v);
+        _snprintf(v, sizeof v, "%s,0", exe);
+        v[sizeof v - 1] = 0;
+        reg_put_str(HKEY_CLASSES_ROOT, DUSK_PROGID "\\DefaultIcon", NULL, v);
+        reg_put_str(HKEY_CLASSES_ROOT, DUSK_PROGID, NULL, "Dusk Codec Pack media file");
+        // what the type pointed to, for Undo
+        if (reg_str(HKEY_CLASSES_ROOT, ext, NULL, cls, sizeof cls) && cls[0])
+            reg_put_str(HKEY_LOCAL_MACHINE, ASSOC_BACKUP, ext, cls);
+        reg_put_str(HKEY_CLASSES_ROOT, ext, NULL, DUSK_PROGID);
+    }
+    else if (!on && now)
+    {
+        if (reg_str(HKEY_LOCAL_MACHINE, ASSOC_BACKUP, ext, prev, sizeof prev) && prev[0])
+            reg_put_str(HKEY_CLASSES_ROOT, ext, NULL, prev);
+        else
+        {
+            HKEY k;
+            if (RegOpenKeyExA(HKEY_CLASSES_ROOT, ext, 0, KEY_WRITE, &k) == ERROR_SUCCESS)
+            {
+                RegDeleteValueA(k, NULL);
+                RegCloseKey(k);
+            }
+        }
+    }
+}
+
+// the audio renderers DirectShow knows, by name
+static std::vector<std::string> audio_renderers()
+{
+    std::vector<std::string> out;
+    ICreateDevEnum *de = NULL;
+    IEnumMoniker *em = NULL;
+    if (FAILED(CoCreateInstance(CLSID_SystemDeviceEnum, NULL, CLSCTX_INPROC_SERVER, IID_ICreateDevEnum, (void **)&de)))
+        return out;
+    if (de->CreateClassEnumerator(CLSID_AudioRendererCategory, &em, 0) == S_OK && em)
+    {
+        IMoniker *m = NULL;
+        while (em->Next(1, &m, NULL) == S_OK)
+        {
+            IPropertyBag *bag = NULL;
+            if (SUCCEEDED(m->BindToStorage(NULL, NULL, IID_IPropertyBag, (void **)&bag)))
+            {
+                VARIANT v;
+                VariantInit(&v);
+                if (SUCCEEDED(bag->Read(L"FriendlyName", &v, NULL)) && v.vt == VT_BSTR)
+                    out.push_back(narrow(v.bstrVal));
+                VariantClear(&v);
+                bag->Release();
+            }
+            m->Release();
+        }
+        em->Release();
+    }
+    de->Release();
+    return out;
+}
+
+static IBaseFilter *create_audio_renderer(const std::string &name)
+{
+    IBaseFilter *f = NULL;
+    ICreateDevEnum *de = NULL;
+    IEnumMoniker *em = NULL;
+    if (FAILED(CoCreateInstance(CLSID_SystemDeviceEnum, NULL, CLSCTX_INPROC_SERVER, IID_ICreateDevEnum, (void **)&de)))
+        return NULL;
+    if (de->CreateClassEnumerator(CLSID_AudioRendererCategory, &em, 0) == S_OK && em)
+    {
+        IMoniker *m = NULL;
+        while (!f && em->Next(1, &m, NULL) == S_OK)
+        {
+            IPropertyBag *bag = NULL;
+            if (SUCCEEDED(m->BindToStorage(NULL, NULL, IID_IPropertyBag, (void **)&bag)))
+            {
+                VARIANT v;
+                VariantInit(&v);
+                if (SUCCEEDED(bag->Read(L"FriendlyName", &v, NULL)) && v.vt == VT_BSTR &&
+                    !lstrcmpiA(narrow(v.bstrVal).c_str(), name.c_str()))
+                    m->BindToObject(NULL, NULL, IID_IBaseFilter, (void **)&f);
+                VariantClear(&v);
+                bag->Release();
+            }
+            m->Release();
+        }
+        em->Release();
+    }
+    de->Release();
+    return f;
+}
+
+static const char *key_name(BYTE virt, WORD key, char *out, size_t size)
+{
+    char k[32] = "";
+    if (!(virt & FVIRTKEY))
+        _snprintf(k, sizeof k, "%c", (char)key);
+    else if (key >= VK_F1 && key <= VK_F12)
+        _snprintf(k, sizeof k, "F%d", key - VK_F1 + 1);
+    else if ((key >= '0' && key <= '9') || (key >= 'A' && key <= 'Z'))
+        _snprintf(k, sizeof k, "%c", (char)key);
+    else
+    {
+        static const struct
+        {
+            WORD vk;
+            const char *name;
+        } names[] = {{VK_SPACE, "Space"},  {VK_LEFT, "Left"},     {VK_RIGHT, "Right"},   {VK_UP, "Up"},
+                     {VK_DOWN, "Down"},    {VK_PRIOR, "PgUp"},    {VK_NEXT, "PgDn"},     {VK_HOME, "Home"},
+                     {VK_END, "End"},      {VK_RETURN, "Enter"},  {VK_ESCAPE, "Esc"},    {VK_DELETE, "Del"},
+                     {VK_INSERT, "Ins"},   {VK_TAB, "Tab"},       {VK_BACK, "Backspace"}, {VK_OEM_PERIOD, "."},
+                     {VK_OEM_COMMA, ","},  {VK_OEM_PLUS, "="},    {VK_OEM_MINUS, "-"},   {VK_ADD, "Num +"},
+                     {VK_SUBTRACT, "Num -"}, {VK_MULTIPLY, "Num *"}, {VK_DIVIDE, "Num /"}, {VK_DECIMAL, "Num ."},
+                     {VK_OEM_2, "/"},      {VK_OEM_4, "["},       {VK_OEM_6, "]"},       {VK_OEM_5, "\\"}};
+        for (size_t i = 0; i < sizeof names / sizeof names[0] && !k[0]; i++)
+            if (names[i].vk == key)
+                lstrcpynA(k, names[i].name, sizeof k);
+        if (key >= VK_NUMPAD0 && key <= VK_NUMPAD9)
+            _snprintf(k, sizeof k, "Num %d", key - VK_NUMPAD0);
+        if (!k[0])
+            _snprintf(k, sizeof k, "0x%02X", key);
+    }
+    k[sizeof k - 1] = 0;
+    _snprintf(out, size, "%s%s%s%s", (virt & FCONTROL) ? "Ctrl+" : "", (virt & FALT) ? "Alt+" : "",
+              (virt & FSHIFT) ? "Shift+" : "", k);
+    out[size - 1] = 0;
+    return out;
+}
+
+// a command's name from the menus, without "&" and the key after the tab
+static std::string command_name(UINT id)
+{
+    // MPC-HC's names where the menu text alone says too little ("Up", "50%")
+    static const struct
+    {
+        UINT id;
+        const char *name;
+    } names[] = {{ID_VOLUME_UP, "Volume Up"},          {ID_VOLUME_DOWN, "Volume Down"},
+                 {ID_VOLUME_MUTE, "Volume Mute"},      {ID_VIEW_ZOOM_50, "Zoom 50%"},
+                 {ID_VIEW_ZOOM_100, "Zoom 100%"},      {ID_VIEW_ZOOM_200, "Zoom 200%"},
+                 {ID_VIEW_ZOOM_AUTOFIT, "Zoom Auto Fit"}, {ID_NAVIGATE_SKIPBACK, "Previous"},
+                 {ID_NAVIGATE_SKIPFORWARD, "Next"},    {ID_VIEW_PLAYLIST, "Toggle Playlist Bar"},
+                 {ID_VIEW_OPTIONS, "Options"}};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (names[i].id == id)
+            return names[i].name;
+    char s[128] = "";
+    if (!GetMenuStringA(g_menu, id, s, sizeof s, MF_BYCOMMAND) && g_popup)
+        GetMenuStringA(g_popup, id, s, sizeof s, MF_BYCOMMAND);
+    std::string out;
+    for (const char *p = s; *p && *p != '\t'; p++)
+        if (*p != '&')
+            out += *p;
+    while (out.size() > 3 && out.compare(out.size() - 3, 3, "...") == 0)
+        out.erase(out.size() - 3);
+    if (!out.empty())
+        return out;
+    // commands with a key and no menu item
+    static const struct
+    {
+        UINT id;
+        const char *name;
+    } extra[] = {{ID_PLAY_SEEKFORWARDMED, "Jump Forward (medium)"},
+                 {ID_PLAY_SEEKBACKWARDMED, "Jump Backward (medium)"},
+                 {ID_PLAY_SEEKFORWARDLARGE, "Jump Forward (large)"},
+                 {ID_PLAY_SEEKBACKWARDLARGE, "Jump Backward (large)"},
+                 {ID_STREAM_AUDIO_NEXT, "Next Audio Track"}};
+    for (size_t i = 0; i < sizeof extra / sizeof extra[0]; i++)
+        if (extra[i].id == id)
+            return extra[i].name;
+    char n[16];
+    _snprintf(n, sizeof n, "Command %u", id);
+    return n;
+}
+
+enum
+{
+    PG_PLAYER,
+    PG_FORMATS,
+    PG_KEYS,
+    PG_PLAYBACK,
+    PG_OUTPUT,
+    PG_FILTERS,
+    PG_COUNT
+};
+static HWND g_pages[PG_COUNT];
+static std::vector<std::string> g_audioList;
+static const int ZOOMS[] = {50, 100, 200, 0};
+
+static void lv_column(HWND lv, int i, const char *text, int width)
+{
+    LVCOLUMNA c;
+    memset(&c, 0, sizeof c);
+    c.mask = LVCF_TEXT | LVCF_WIDTH;
+    c.pszText = (char *)text;
+    c.cx = width;
+    SendMessageA(lv, LVM_INSERTCOLUMNA, i, (LPARAM)&c);
+}
+
+static void lv_item(HWND lv, int row, int col, const char *text)
+{
+    LVITEMA it;
+    memset(&it, 0, sizeof it);
+    it.mask = LVIF_TEXT;
+    it.iItem = row;
+    it.iSubItem = col;
+    it.pszText = (char *)text;
+    SendMessageA(lv, col ? LVM_SETITEMTEXTA : LVM_INSERTITEMA, row, (LPARAM)&it);
+}
+
+static void lv_check(HWND lv, int row, BOOL on)
+{
+    LVITEMA it;
+    memset(&it, 0, sizeof it);
+    it.stateMask = LVIS_STATEIMAGEMASK;
+    it.state = INDEXTOSTATEIMAGEMASK(on ? 2 : 1);
+    SendMessageA(lv, LVM_SETITEMSTATE, row, (LPARAM)&it);
+}
+
+static BOOL lv_checked(HWND lv, int row)
+{
+    return ((SendMessageA(lv, LVM_GETITEMSTATE, row, LVIS_STATEIMAGEMASK) >> 12) - 1) == 1;
+}
+
+static void opt_volume_text(HWND page)
+{
+    char t[16];
+    _snprintf(t, sizeof t, "%d%%", (int)SendDlgItemMessageA(page, IDC_OPT_VOLUME, TBM_GETPOS, 0, 0));
+    SetDlgItemTextA(page, IDC_OPT_VOLTXT, t);
+}
+
+static void opt_fill(int pg, HWND page)
+{
+    switch (pg)
+    {
+    case PG_PLAYER:
+    {
+        CheckDlgButton(page, IDC_OPT_SAMEPLAYER, g_multiInstance ? BST_UNCHECKED : BST_CHECKED);
+        CheckDlgButton(page, IDC_OPT_HISTORY, g_keepHistory ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(page, IDC_OPT_REMEMBERPOS, g_rememberPos ? BST_CHECKED : BST_UNCHECKED);
+        HWND cb = GetDlgItem(page, IDC_OPT_ONTOP);
+        SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "Never");
+        SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "Always");
+        SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "While Playing");
+        SendMessageA(cb, CB_SETCURSEL, g_onTop, 0);
+        break;
+    }
+    case PG_FORMATS:
+    {
+        HWND lv = GetDlgItem(page, IDC_OPT_FMTLIST);
+        SendMessageA(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT,
+                     LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+        RECT r;
+        GetClientRect(lv, &r);
+        lv_column(lv, 0, "Type", 60);
+        lv_column(lv, 1, "Description", r.right - 60 - GetSystemMetrics(SM_CXVSCROLL));
+        for (int i = 0; i < (int)NFORMATS; i++)
+        {
+            lv_item(lv, i, 0, FORMATS[i].ext);
+            lv_item(lv, i, 1, FORMATS[i].desc);
+            lv_check(lv, i, format_associated(i));
+        }
+        break;
+    }
+    case PG_KEYS:
+    {
+        HWND lv = GetDlgItem(page, IDC_OPT_KEYLIST);
+        SendMessageA(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_FULLROWSELECT, LVS_EX_FULLROWSELECT);
+        RECT r;
+        GetClientRect(lv, &r);
+        lv_column(lv, 0, "Command", r.right - 90 - GetSystemMetrics(SM_CXVSCROLL));
+        lv_column(lv, 1, "Key", 90);
+        HACCEL acc = LoadAcceleratorsA(g_inst, MAKEINTRESOURCEA(IDR_ACCEL));
+        int n = CopyAcceleratorTableA(acc, NULL, 0);
+        std::vector<ACCEL> a(n > 0 ? n : 1);
+        n = CopyAcceleratorTableA(acc, &a[0], n);
+        // in menu order would need a walk of the menus; by command name reads well
+        std::vector<std::pair<std::string, std::string>> rows;
+        for (int i = 0; i < n; i++)
+        {
+            char k[48];
+            rows.push_back(std::make_pair(command_name(a[i].cmd), std::string(key_name(a[i].fVirt, a[i].key, k, sizeof k))));
+        }
+        std::sort(rows.begin(), rows.end());
+        for (size_t i = 0; i < rows.size(); i++)
+        {
+            lv_item(lv, (int)i, 0, rows[i].first.c_str());
+            lv_item(lv, (int)i, 1, rows[i].second.c_str());
+        }
+        break;
+    }
+    case PG_PLAYBACK:
+    {
+        SendDlgItemMessageA(page, IDC_OPT_VOLUME, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
+        SendDlgItemMessageA(page, IDC_OPT_VOLUME, TBM_SETPAGESIZE, 0, 10);
+        SendDlgItemMessageA(page, IDC_OPT_VOLUME, TBM_SETPOS, TRUE, g_volumePct);
+        opt_volume_text(page);
+        CheckDlgButton(page, IDC_OPT_AUTOZOOM, g_autoZoom ? BST_CHECKED : BST_UNCHECKED);
+        HWND cb = GetDlgItem(page, IDC_OPT_ZOOM);
+        const char *names[] = {"50%", "100%", "200%", "Auto Fit"};
+        for (int i = 0; i < 4; i++)
+        {
+            SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)names[i]);
+            if (ZOOMS[i] == g_zoomSel)
+                SendMessageA(cb, CB_SETCURSEL, i, 0);
+        }
+        EnableWindow(cb, g_autoZoom);
+        break;
+    }
+    case PG_OUTPUT:
+    {
+        HWND cb = GetDlgItem(page, IDC_OPT_AUDIOREN);
+        g_audioList = audio_renderers();
+        SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM) "System Default");
+        SendMessageA(cb, CB_SETCURSEL, 0, 0);
+        for (size_t i = 0; i < g_audioList.size(); i++)
+        {
+            SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)g_audioList[i].c_str());
+            if (!lstrcmpiA(g_audioList[i].c_str(), g_audioRenderer.c_str()))
+                SendMessageA(cb, CB_SETCURSEL, i + 1, 0);
+        }
+        break;
+    }
+    }
+}
+
+static void opt_apply()
+{
+    HWND p = g_pages[PG_PLAYER];
+    g_multiInstance = IsDlgButtonChecked(p, IDC_OPT_SAMEPLAYER) != BST_CHECKED;
+    g_keepHistory = IsDlgButtonChecked(p, IDC_OPT_HISTORY) == BST_CHECKED;
+    if (!g_keepHistory && !g_recent.empty())
+    {
+        g_recent.clear();
+        build_recent_menu();
+    }
+    g_rememberPos = IsDlgButtonChecked(p, IDC_OPT_REMEMBERPOS) == BST_CHECKED;
+    if (!g_rememberPos)
+        g_positions.clear();
+    int top = (int)SendDlgItemMessageA(p, IDC_OPT_ONTOP, CB_GETCURSEL, 0, 0);
+    if (top >= 0 && top <= 2 && top != g_onTop)
+    {
+        g_onTop = top;
+        apply_ontop(is_playing());
+    }
+
+    HWND lv = GetDlgItem(g_pages[PG_FORMATS], IDC_OPT_FMTLIST);
+    BOOL changed = FALSE;
+    for (int i = 0; i < (int)NFORMATS; i++)
+    {
+        BOOL on = lv_checked(lv, i);
+        if (on != format_associated(i))
+        {
+            set_format(i, on);
+            changed = TRUE;
+        }
+    }
+    if (changed)
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+
+    p = g_pages[PG_PLAYBACK];
+    int vol = (int)SendDlgItemMessageA(p, IDC_OPT_VOLUME, TBM_GETPOS, 0, 0);
+    if (vol != g_volumePct)
+    {
+        g_volumePct = vol;
+        SendMessageA(g_volume, TBM_SETPOS, TRUE, g_volumePct);
+        apply_volume();
+    }
+    g_autoZoom = IsDlgButtonChecked(p, IDC_OPT_AUTOZOOM) == BST_CHECKED;
+    int z = (int)SendDlgItemMessageA(p, IDC_OPT_ZOOM, CB_GETCURSEL, 0, 0);
+    if (z >= 0 && z < 4)
+        g_zoomSel = ZOOMS[z];
+
+    int a = (int)SendDlgItemMessageA(g_pages[PG_OUTPUT], IDC_OPT_AUDIOREN, CB_GETCURSEL, 0, 0);
+    g_audioRenderer = a > 0 && a <= (int)g_audioList.size() ? g_audioList[a - 1] : "";
+
+    update_checks();
+    save_settings();
+}
+
+static INT_PTR CALLBACK optpage_proc(HWND page, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_INITDIALOG:
+        opt_fill((int)lp, page);
+        return FALSE;
+    case WM_HSCROLL:
+        if ((HWND)lp == GetDlgItem(page, IDC_OPT_VOLUME))
+            opt_volume_text(page);
+        return TRUE;
+    case WM_COMMAND:
+        switch (LOWORD(wp))
+        {
+        case IDC_OPT_FMTALL:
+        case IDC_OPT_FMTNONE:
+            for (int i = 0; i < (int)NFORMATS; i++)
+                lv_check(GetDlgItem(page, IDC_OPT_FMTLIST), i, LOWORD(wp) == IDC_OPT_FMTALL);
+            return TRUE;
+        case IDC_OPT_AUTOZOOM:
+            EnableWindow(GetDlgItem(page, IDC_OPT_ZOOM), IsDlgButtonChecked(page, IDC_OPT_AUTOZOOM) == BST_CHECKED);
+            return TRUE;
+        case IDC_OPT_TWEAK:
+            run_tool("DUSKTWK.EXE", "");
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+static void opt_show(HWND dlg, int pg)
+{
+    if (pg < 0 || pg >= PG_COUNT)
+        pg = 0;
+    g_optPage = pg;
+    for (int i = 0; i < PG_COUNT; i++)
+        ShowWindow(g_pages[i], i == pg ? SW_SHOW : SW_HIDE);
+}
+
+static INT_PTR CALLBACK options_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_INITDIALOG:
+    {
+        static const int ids[PG_COUNT] = {IDD_OPT_PLAYER,   IDD_OPT_FORMATS, IDD_OPT_KEYS,
+                                          IDD_OPT_PLAYBACK, IDD_OPT_OUTPUT,  IDD_OPT_FILTERS};
+        static const char *names[PG_COUNT] = {"Player", "Formats", "Keys", "Playback", "Output", "Internal Filters"};
+        static const int parent[PG_COUNT] = {-1, PG_PLAYER, PG_PLAYER, -1, PG_PLAYBACK, -1};
+        RECT r;
+        GetWindowRect(GetDlgItem(dlg, IDC_OPT_PAGE), &r);
+        MapWindowPoints(NULL, dlg, (POINT *)&r, 2);
+        for (int i = 0; i < PG_COUNT; i++)
+        {
+            g_pages[i] = CreateDialogParamA(g_inst, MAKEINTRESOURCEA(ids[i]), dlg, optpage_proc, i);
+            SetWindowPos(g_pages[i], GetDlgItem(dlg, IDC_OPT_PAGE), r.left, r.top, r.right - r.left,
+                         r.bottom - r.top, SWP_NOACTIVATE);
+        }
+        HWND tree = GetDlgItem(dlg, IDC_OPT_TREE);
+        HTREEITEM items[PG_COUNT], sel = NULL;
+        for (int i = 0; i < PG_COUNT; i++)
+        {
+            TVINSERTSTRUCTA ins;
+            memset(&ins, 0, sizeof ins);
+            ins.hParent = parent[i] >= 0 ? items[parent[i]] : TVI_ROOT;
+            ins.hInsertAfter = TVI_LAST;
+            ins.item.mask = TVIF_TEXT | TVIF_PARAM;
+            ins.item.pszText = (char *)names[i];
+            ins.item.lParam = i;
+            items[i] = (HTREEITEM)SendMessageA(tree, TVM_INSERTITEMA, 0, (LPARAM)&ins);
+            if (i == g_optPage)
+                sel = items[i];
+        }
+        for (int i = 0; i < PG_COUNT; i++)
+            if (parent[i] < 0)
+                SendMessageA(tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)items[i]);
+        opt_show(dlg, g_optPage);
+        SendMessageA(tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)(sel ? sel : items[0]));
+        SetFocus(tree);
+        return FALSE;
+    }
+    case WM_NOTIFY:
+    {
+        NMHDR *h = (NMHDR *)lp;
+        if (h->idFrom == IDC_OPT_TREE && (h->code == TVN_SELCHANGEDA || h->code == TVN_SELCHANGEDW))
+        {
+            // the item's lParam is at the same place in both structures
+            NMTREEVIEWA *t = (NMTREEVIEWA *)lp;
+            opt_show(dlg, (int)t->itemNew.lParam);
+        }
+        return TRUE;
+    }
+    case WM_COMMAND:
+        switch (LOWORD(wp))
+        {
+        case IDOK:
+            opt_apply();
+            EndDialog(dlg, IDOK);
+            return TRUE;
+        case IDC_OPT_APPLY:
+            opt_apply();
+            return TRUE;
+        case IDCANCEL:
+            EndDialog(dlg, IDCANCEL);
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+static void show_options()
+{
+    DialogBoxParamA(g_inst, MAKEINTRESOURCEA(IDD_OPTIONS), g_main, options_proc, 0);
+    memset(g_pages, 0, sizeof g_pages);
+}
+
 static void on_command(UINT id)
 {
     if (id >= ID_RECENT_FIRST && id < ID_RECENT_FIRST + 10)
     {
         size_t n = id - ID_RECENT_FIRST;
         if (n < g_recent.size())
-            open_media(std::string(g_recent[n]));
+            open_user(std::string(g_recent[n]));
         return;
     }
     if (id >= ID_AUDIO_FIRST && id < ID_AUDIO_FIRST + 64)
@@ -1800,6 +3053,17 @@ static void on_command(UINT id)
     if (id >= ID_FILTER_FIRST && id < ID_FILTER_FIRST + 64)
     {
         show_filter_pages(id - ID_FILTER_FIRST);
+        return;
+    }
+    if (id >= ID_FAV_FIRST && id < ID_FAV_FIRST + 64)
+    {
+        size_t n = id - ID_FAV_FIRST;
+        if (n < g_favs.size())
+        {
+            FavEntry f = g_favs[n];
+            g_openSeek = f.pos > 0 ? f.pos : -1;
+            open_user(f.path);
+        }
         return;
     }
     switch (id)
@@ -1815,6 +3079,49 @@ static void on_command(UINT id)
     case ID_VIEW_SEEKER: g_showSeek = !g_showSeek; layout(); break;
     case ID_VIEW_CONTROLS: g_showControls = !g_showControls; layout(); break;
     case ID_VIEW_STATUS: g_showStatus = !g_showStatus; layout(); break;
+    case ID_VIEW_PLAYLIST:
+        if (!g_fullscreen)
+        {
+            // grow or shrink the window by the playlist, so the video keeps its size
+            g_showPlaylist = !g_showPlaylist;
+            RECT wr;
+            if (!IsZoomed(g_main) && GetWindowRect(g_main, &wr))
+            {
+                int hgt = wr.bottom - wr.top + (g_showPlaylist ? PL_H : -PL_H);
+                RECT work;
+                SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+                // taller than the work area: the video gives way (run 35: 640x360
+                // at 1:1 plus the playlist went under the taskbar)
+                if (hgt > work.bottom - work.top)
+                    hgt = work.bottom - work.top;
+                int y = wr.top;
+                if (y + hgt > work.bottom)
+                    y = std::max((int)work.top, (int)work.bottom - hgt);
+                SetWindowPos(g_main, NULL, wr.left, y, wr.right - wr.left, hgt, SWP_NOZORDER);
+            }
+            layout();
+            pl_refresh();
+        }
+        break;
+    case ID_PL_PLAY: play_entry((int)SendMessageA(g_plbox, LB_GETCURSEL, 0, 0)); break;
+    case ID_PL_ADD: pl_add_dialog(); break;
+    case ID_PL_REMOVE: pl_remove((int)SendMessageA(g_plbox, LB_GETCURSEL, 0, 0)); break;
+    case ID_PL_CLEAR: g_plist.clear(); g_plCur = -1; pl_refresh(); break;
+    case ID_PL_OPEN: pl_open_dialog(); break;
+    case ID_PL_SAVE: pl_save_dialog(); break;
+    case ID_FAVORITES_ADD:
+        if (!g_file.empty())
+        {
+            DialogBoxParamA(g_inst, MAKEINTRESOURCEA(IDD_FAVADD), g_main, favadd_proc, 0);
+            build_fav_menu();
+            save_settings(); // kept even if Dusk Player does not close normally
+        }
+        break;
+    case ID_FAVORITES_ORGANIZE:
+        DialogBoxParamA(g_inst, MAKEINTRESOURCEA(IDD_FAVORG), g_main, favorg_proc, 0);
+        build_fav_menu();
+        save_settings();
+        break;
     case ID_VIEW_FULLSCREEN: set_fullscreen(!g_fullscreen); break;
     case ID_VIEW_ZOOM_50: zoom(50); break;
     case ID_VIEW_ZOOM_100: zoom(100); break;
@@ -1828,7 +3135,7 @@ static void on_command(UINT id)
     case ID_ONTOP_DEFAULT: g_onTop = 0; apply_ontop(is_playing()); break;
     case ID_ONTOP_ALWAYS: g_onTop = 1; apply_ontop(is_playing()); break;
     case ID_ONTOP_WHILEPLAYING: g_onTop = 2; apply_ontop(is_playing()); break;
-    case ID_VIEW_OPTIONS: run_tool("DUSKTWK.EXE", ""); break;
+    case ID_VIEW_OPTIONS: show_options(); break;
     case ID_PLAY_PLAY: play(); break;
     case ID_PLAY_PAUSE:
         if (g_control)
@@ -1881,8 +3188,8 @@ static void on_command(UINT id)
         break;
     case ID_VOLUME_MUTE: g_muted = !g_muted; apply_volume(); update_mute_button(); break;
     case ID_STREAM_AUDIO_NEXT: next_audio(); build_audio_menu(); break;
-    case ID_NAVIGATE_SKIPBACK: open_neighbour(-1); break;
-    case ID_NAVIGATE_SKIPFORWARD: open_neighbour(1); break;
+    case ID_NAVIGATE_SKIPBACK: navigate(-1); break;
+    case ID_NAVIGATE_SKIPFORWARD: navigate(1); break;
     case ID_NAVIGATE_GOTO:
         if (g_seeking)
             DialogBoxParamA(g_inst, MAKEINTRESOURCEA(IDD_GOTO), g_main, goto_proc, 0);
@@ -2015,6 +3322,11 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SendMessageA(g_volume, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
         SendMessageA(g_volume, TBM_SETPOS, TRUE, g_volumePct);
         SendMessageA(g_seek, TBM_SETRANGE, TRUE, MAKELPARAM(0, 1000));
+        g_plbox = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "",
+                                  WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 0, 0, hwnd,
+                                  (HMENU)IDC_PLAYLIST, g_inst, NULL);
+        SendMessageA(g_plbox, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
+        g_plboxProc = (WNDPROC)SetWindowLongA(g_plbox, GWL_WNDPROC, (LONG)plbox_proc);
         set_status("Ready");
         DragAcceptFiles(hwnd, TRUE);
         return 0;
@@ -2065,6 +3377,12 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
     }
     case WM_COMMAND:
+        if (g_plbox && (HWND)lp == g_plbox)
+        {
+            if (HIWORD(wp) == LBN_DBLCLK)
+                play_entry((int)SendMessageA(g_plbox, LB_GETCURSEL, 0, 0));
+            return 0; // the list keeps the focus (Del, Enter)
+        }
         on_command(LOWORD(wp));
         SetFocus(hwnd); // keep the keyboard shortcuts working after a button click
         return 0;
@@ -2149,13 +3467,17 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_APP + 6: {
         std::string *f = (std::string *)lp;
-        open_media(*f);
+        open_user(*f);
         delete f;
         return 0;
     }
+    case WM_DUSK_PLNEXT: // next playlist entry at the end of a file
+        play_entry((int)wp);
+        return 0;
     case WM_CLOSE:
         // answer at once: the graph can take a while to stop on a slow machine
         g_closing = TRUE;
+        remember_current();
         save_settings();
         ShowWindow(hwnd, SW_HIDE);
         DestroyWindow(hwnd);
@@ -2164,10 +3486,19 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         InvalidateRect(g_video, NULL, FALSE);
         return 0;
     case WM_DROPFILES: {
-        char f[MAX_PATH];
-        if (DragQueryFileA((HDROP)wp, 0, f, sizeof f))
-            open_media(f);
+        // several files: they become the playlist
+        std::vector<std::string> files;
+        UINT n = DragQueryFileA((HDROP)wp, 0xFFFFFFFF, NULL, 0);
+        for (UINT i = 0; i < n; i++)
+        {
+            char f[MAX_PATH];
+            if (DragQueryFileA((HDROP)wp, i, f, sizeof f))
+                files.push_back(f);
+        }
         DragFinish((HDROP)wp);
+        std::sort(files.begin(), files.end(),
+                  [](const std::string &x, const std::string &y) { return lstrcmpiA(x.c_str(), y.c_str()) < 0; });
+        open_user_many(files);
         return 0;
     }
     case WM_INITMENUPOPUP:
@@ -2175,6 +3506,8 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             build_audio_menu();
         else if ((HMENU)wp == g_filterMenu)
             build_filter_menu();
+        else if ((HMENU)wp == g_favMenu)
+            build_fav_menu();
         return 0;
     case WM_DESTROY:
         g_closing = TRUE;
@@ -2190,7 +3523,7 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
 {
     g_inst = hi;
-    INITCOMMONCONTROLSEX icc = {sizeof icc, ICC_BAR_CLASSES};
+    INITCOMMONCONTROLSEX icc = {sizeof icc, ICC_BAR_CLASSES | ICC_TREEVIEW_CLASSES | ICC_LISTVIEW_CLASSES};
     if (!InitCommonControlsEx(&icc))
         InitCommonControls();
     if (FAILED(CoInitialize(NULL)))
@@ -2263,6 +3596,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     g_menu = LoadMenuA(hi, MAKEINTRESOURCEA(IDR_MAINFRAME));
     g_recentMenu = find_submenu(g_menu, ID_RECENT_FILES);
     g_audioMenu = find_submenu(g_menu, ID_AUDIOS);
+    g_favMenu = find_submenu(g_menu, ID_FAVORITES_ADD);
     g_filterMenu = find_submenu(g_menu, ID_FILTERS);
     g_logo = (HBITMAP)LoadImageA(hi, MAKEINTRESOURCEA(IDB_LOGO), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
     // MPC-HC's right-click menu, in its order, with the items Dusk Player has.
@@ -2315,6 +3649,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     CreateWindowExA(WS_EX_ACCEPTFILES, "DuskPlayer", APPNAME, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, g_winX,
                     g_winY, 480, 400, NULL, g_menu, hi, NULL);
     build_recent_menu();
+    build_fav_menu();
     update_checks();
     apply_ontop(FALSE);
     ShowWindow(g_main, show);
@@ -2322,7 +3657,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     SetForegroundWindow(g_main); // started from the Run box it sometimes came up inactive
 
     if (!arg.empty())
-        open_media(arg);
+        open_user(arg);
 
     HACCEL acc = LoadAcceleratorsA(hi, MAKEINTRESOURCEA(IDR_ACCEL));
     MSG m;

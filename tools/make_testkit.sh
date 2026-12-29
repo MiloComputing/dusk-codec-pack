@@ -14,6 +14,7 @@ cp build/testtools/*.EXE $K/
 cp test/fprobe.c test/gprobe.cpp test/wmprun.c $K/
 for f in test/kit/*.BAT test/kit/TESTING.TXT; do sed 's/\r*$/\r/' $f > $K/$(basename $f); done
 for d in MEDIA BENCH FMT FMT2 CTRL SHOW; do [ -d $MEDIA/$d ] && cp -r $MEDIA/$d $K/; done
+for f in $MEDIA/*.M3U $MEDIA/*.PLS; do if [ -f "$f" ]; then cp "$f" $K/; fi; done
 python3 compat/me_imports.py $K
 (cd build && rm -f dist/dusk-testkit-$VER.zip && cd testkit-$VER && zip -qr -9 ../dist/dusk-testkit-$VER.zip .)
 ls -la build/dist/dusk-testkit-$VER.zip

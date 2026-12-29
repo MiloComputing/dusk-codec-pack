@@ -8,6 +8,7 @@ BEGIN
     POPUP "&File"
     BEGIN
         MENUITEM "&Open...\tCtrl+O", IDM_OPEN
+        MENUITEM "Open &Folder...\tCtrl+F", IDM_OPENFOLDER
         MENUITEM "&Save as text...\tCtrl+S", IDM_SAVE
         MENUITEM SEPARATOR
         MENUITEM "E&xit", IDM_EXIT
@@ -33,6 +34,7 @@ END
 IDR_ACCEL ACCELERATORS
 BEGIN
     "^O", IDM_OPEN
+    "^F", IDM_OPENFOLDER
     "^S", IDM_SAVE
     "^C", IDM_COPY
 END

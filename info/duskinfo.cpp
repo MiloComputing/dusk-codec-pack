@@ -4,15 +4,19 @@
 // limit on 9x. File names come in as ANSI and go to MediaInfoLib as Unicode
 // (w9xcompat routes its Unicode file calls through unicows.dll on 9x).
 //
-// Usage: DUSKINFO [file]
+// Usage: DUSKINFO [file or folder]
 // Copyright (C) 2026 Milo Software. GPL v3 or later; MediaInfoLib is BSD.
 #include <windows.h>
 #include <commdlg.h>
 #include <richedit.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <string>
+#include <vector>
+#include <map>
+#include <algorithm>
 #include "MediaInfo/MediaInfo.h"
 #include "resource.h"
 
@@ -20,7 +24,9 @@ using namespace MediaInfoLib;
 
 static HINSTANCE g_inst;
 static HWND g_main, g_edit;
-static char g_file[MAX_PATH];
+static char g_file[MAX_PATH];             // the file or folder opened
+static std::vector<std::string> g_files;  // the media files in it (one for a file)
+static bool g_folder = false;
 static bool g_full = false;
 static int g_view = 0; // 0 Easy, 1 Text, 2 Tree (like MediaInfo's views)
 static HWND g_tree;
@@ -60,7 +66,10 @@ static void set_title()
 {
     char t[MAX_PATH + 32];
     const char *base = strrchr(g_file, '\\');
-    if (g_file[0])
+    if (g_file[0] && g_folder)
+        _snprintf(t, sizeof t, "%s (%u file%s) - %s", base && base[1] ? base + 1 : g_file, (unsigned)g_files.size(),
+                  g_files.size() == 1 ? "" : "s", APPNAME);
+    else if (g_file[0])
         _snprintf(t, sizeof t, "%s - %s", base ? base + 1 : g_file, APPNAME);
     else
         lstrcpynA(t, APPNAME, sizeof t);
@@ -74,11 +83,11 @@ static std::string get(MediaInfo &mi, stream_t kind, size_t n, const wchar_t *fi
 }
 
 // MediaInfo's "Easy" view: the few facts most people look for.
-static std::string easy_text(MediaInfo &mi)
+static std::string easy_text(MediaInfo &mi, const char *file)
 {
     std::string t;
-    const char *base = strrchr(g_file, '\\');
-    t += std::string(base ? base + 1 : g_file) + "\r\n\r\n";
+    const char *base = strrchr(file, '\\');
+    t += std::string(base ? base + 1 : file) + "\r\n\r\n";
     std::string fmt = get(mi, Stream_General, 0, L"Format"), dur = get(mi, Stream_General, 0, L"Duration/String3"),
                 size = get(mi, Stream_General, 0, L"FileSize/String"),
                 rate = get(mi, Stream_General, 0, L"OverallBitRate/String");
@@ -207,14 +216,54 @@ static int stream_icon(stream_t kind)
     }
 }
 
-// MediaInfo's "Tree" view: one node per stream, its fields beneath.
-static void fill_tree(MediaInfo &mi)
+// the file's own icon, as Explorer shows it: one per file type in a folder
+static std::map<std::string, int> g_typeIcons;
+static int file_icon(const char *file)
 {
-    TreeView_DeleteAllItems(g_tree);
+    if (!g_icons)
+        return ICON_FILE;
+    if (!g_folder)
+    {
+        add_shell_icon(file, FALSE, ICON_FILE);
+        return ICON_FILE;
+    }
+    const char *dot = strrchr(file, '.');
+    std::string ext = dot ? dot : "";
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    std::map<std::string, int>::iterator it = g_typeIcons.find(ext);
+    if (it != g_typeIcons.end())
+        return it->second;
+    int n = add_shell_icon(file, FALSE, -1);
+    if (n < 0)
+        n = ICON_FILE;
+    g_typeIcons[ext] = n;
+    return n;
+}
+
+// MediaInfo's "Tree" view: one node per stream, its fields beneath; in a
+// folder, a node per file above those (MediaInfo's tree for several files).
+static void fill_tree(MediaInfo &mi, const char *file)
+{
     static const stream_t kinds[] = {Stream_General, Stream_Video, Stream_Audio, Stream_Text,
                                      Stream_Other,   Stream_Image, Stream_Menu};
-    if (g_icons)
-        add_shell_icon(g_file, FALSE, ICON_FILE); // the file's own icon, as Explorer shows it
+    int icon = file_icon(file);
+    HTREEITEM top = TVI_ROOT;
+    if (g_folder)
+    {
+        TVINSERTSTRUCTA ins;
+        ZeroMemory(&ins, sizeof ins);
+        ins.hParent = TVI_ROOT;
+        ins.hInsertAfter = TVI_LAST;
+        ins.item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+        ins.item.iImage = ins.item.iSelectedImage = icon;
+        // the path below the folder
+        size_t n = strlen(g_file);
+        const char *rel = !_strnicmp(file, g_file, n) ? file + n : file;
+        while (*rel == '\\')
+            rel++;
+        ins.item.pszText = (char *)rel;
+        top = (HTREEITEM)SendMessageA(g_tree, TVM_INSERTITEMA, 0, (LPARAM)&ins);
+    }
     for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++)
     {
         size_t count = mi.Count_Get(kinds[k]);
@@ -229,10 +278,10 @@ static void fill_tree(MediaInfo &mi)
             }
             TVINSERTSTRUCTA ins;
             ZeroMemory(&ins, sizeof ins);
-            ins.hParent = TVI_ROOT;
+            ins.hParent = top;
             ins.hInsertAfter = TVI_LAST;
             ins.item.mask = TVIF_TEXT | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
-            ins.item.iImage = ins.item.iSelectedImage = stream_icon(kinds[k]);
+            ins.item.iImage = ins.item.iSelectedImage = kinds[k] == Stream_General ? icon : stream_icon(kinds[k]);
             ins.item.pszText = (char *)name.c_str();
             HTREEITEM node = (HTREEITEM)SendMessageA(g_tree, TVM_INSERTITEMA, 0, (LPARAM)&ins);
             size_t params = mi.Count_Get(kinds[k], i);
@@ -253,12 +302,13 @@ static void fill_tree(MediaInfo &mi)
                 ins.item.pszText = (char *)line.c_str();
                 SendMessageA(g_tree, TVM_INSERTITEMA, 0, (LPARAM)&ins);
             }
-            TreeView_Expand(g_tree, node, TVE_EXPAND);
+            if (!g_folder)
+                TreeView_Expand(g_tree, node, TVE_EXPAND);
         }
     }
-    HTREEITEM first = TreeView_GetRoot(g_tree);
-    if (first)
-        TreeView_EnsureVisible(g_tree, first); // start at the top, not the last stream
+    // in a folder the file nodes open to their streams, which stay closed
+    if (g_folder && top)
+        TreeView_Expand(g_tree, top, TVE_EXPAND);
 }
 
 static void show_view()
@@ -274,28 +324,137 @@ static void show_view()
 static void analyse()
 {
     TreeView_DeleteAllItems(g_tree);
+    g_text.clear();
     if (!g_file[0]) {
-        g_text = "Open a file (File > Open, or drop it on this window) to see what is inside it.\r\n";
+        g_text = "Open a file or a folder (File menu, or drop it on this window) to see what is inside it.\r\n";
+    } else if (g_files.empty()) {
+        g_text = std::string("No media files in this folder:\r\n") + g_file + "\r\n";
     } else {
         HCURSOR old = SetCursor(LoadCursor(NULL, IDC_WAIT));
-        MediaInfo mi;
-        mi.Option(__T("Complete"), g_full ? __T("1") : __T(""));
-        if (mi.Open(to_wide(g_file)) == 0)
-            g_text = std::string("Could not open or read this file:\r\n") + g_file + "\r\n";
-        else if (g_view == 0)
-            g_text = easy_text(mi);
-        else
+        SendMessageA(g_tree, WM_SETREDRAW, FALSE, 0);
+        for (size_t f = 0; f < g_files.size(); f++)
         {
-            g_text = to_ansi(mi.Inform()); // also what Copy and Save use in Tree view
-            if (g_view == 2)
-                fill_tree(mi);
+            const char *file = g_files[f].c_str();
+            if (g_folder)
+            {
+                char t[64];
+                _snprintf(t, sizeof t, "Reading %u of %u - %s", (unsigned)(f + 1), (unsigned)g_files.size(), APPNAME);
+                t[sizeof t - 1] = 0;
+                SetWindowTextA(g_main, t);
+                if (f)
+                    g_text += g_view == 0 ? "\r\n----------------------------------------\r\n\r\n" : "\r\n";
+            }
+            MediaInfo mi;
+            mi.Option(__T("Complete"), g_full ? __T("1") : __T(""));
+            if (mi.Open(to_wide(file)) == 0)
+                g_text += std::string("Could not open or read this file:\r\n") + file + "\r\n";
+            else if (g_view == 0)
+                g_text += easy_text(mi, file);
+            else
+            {
+                if (g_folder) // MediaInfo's text for several files starts each with its name
+                    g_text += std::string("File: ") + file + "\r\n";
+                g_text += to_ansi(mi.Inform()); // also what Copy and Save use in Tree view
+                if (g_view == 2)
+                    fill_tree(mi, file);
+            }
+            mi.Close();
         }
-        mi.Close();
+        SendMessageA(g_tree, WM_SETREDRAW, TRUE, 0);
+        HTREEITEM first = TreeView_GetRoot(g_tree);
+        if (first)
+            TreeView_EnsureVisible(g_tree, first); // start at the top, not the last stream
         SetCursor(old);
     }
     SetWindowTextA(g_edit, g_text.c_str());
     show_view();
     set_title();
+}
+
+static const char *MEDIA_EXTS[] = {".mkv", ".mka", ".webm", ".mp4", ".m4a", ".m4v", ".mov", ".avi", ".mpg", ".mpeg",
+                                   ".vob", ".ts",  ".m2ts", ".flv", ".ogg", ".ogv", ".opus", ".flac", ".mp3", ".wav",
+                                   ".wma", ".wmv", ".asf", ".3gp", ".ac3", ".dts", ".aac", ".mp2", ".m2v", ".mks",
+                                   ".srt", ".ass", ".ssa"};
+#define MAX_FOLDER_FILES 1000
+
+static bool is_media(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    if (!dot)
+        return false;
+    for (size_t i = 0; i < sizeof MEDIA_EXTS / sizeof MEDIA_EXTS[0]; i++)
+        if (!lstrcmpiA(dot, MEDIA_EXTS[i]))
+            return true;
+    return false;
+}
+
+static bool path_less(const std::string &a, const std::string &b)
+{
+    return lstrcmpiA(a.c_str(), b.c_str()) < 0;
+}
+
+// the media files in a folder and the folders under it, as MediaInfo does
+static void scan_folder(const std::string &dir, std::vector<std::string> &out)
+{
+    std::vector<std::string> files, dirs;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "\\*.*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, ".."))
+                dirs.push_back(dir + "\\" + fd.cFileName);
+        } else if (is_media(fd.cFileName)) {
+            files.push_back(dir + "\\" + fd.cFileName);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    std::sort(files.begin(), files.end(), path_less);
+    std::sort(dirs.begin(), dirs.end(), path_less);
+    for (size_t i = 0; i < files.size() && out.size() < MAX_FOLDER_FILES; i++)
+        out.push_back(files[i]);
+    for (size_t i = 0; i < dirs.size() && out.size() < MAX_FOLDER_FILES; i++)
+        scan_folder(dirs[i], out);
+}
+
+// a file, or a folder (every media file in it)
+static void open_path(const char *path)
+{
+    lstrcpynA(g_file, path, sizeof g_file);
+    size_t n = strlen(g_file);
+    while (n > 3 && g_file[n - 1] == '\\') // "C:\" stays as it is
+        g_file[--n] = 0;
+    DWORD a = GetFileAttributesA(g_file);
+    g_files.clear();
+    g_folder = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    if (g_folder)
+        scan_folder(n == 3 ? std::string(g_file, 2) : std::string(g_file), g_files);
+    else if (g_file[0])
+        g_files.push_back(g_file);
+    analyse();
+}
+
+static void open_folder_dialog()
+{
+    char dir[MAX_PATH] = "";
+    BROWSEINFOA bi;
+    ZeroMemory(&bi, sizeof bi);
+    bi.hwndOwner = g_main;
+    bi.pszDisplayName = dir;
+    bi.lpszTitle = "Choose a folder. Dusk Info reads every media file in it and in the folders under it.";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS;
+    LPITEMIDLIST pidl = SHBrowseForFolderA(&bi);
+    if (!pidl)
+        return;
+    bool ok = SHGetPathFromIDListA(pidl, dir) != 0;
+    IMalloc *m = NULL;
+    if (SUCCEEDED(SHGetMalloc(&m)) && m) {
+        m->Free(pidl);
+        m->Release();
+    }
+    if (ok && dir[0])
+        open_path(dir);
 }
 
 static void open_dialog()
@@ -311,10 +470,8 @@ static void open_dialog()
     ofn.lpstrFile = file;
     ofn.nMaxFile = sizeof file;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
-    if (GetOpenFileNameA(&ofn)) {
-        lstrcpynA(g_file, file, sizeof g_file);
-        analyse();
-    }
+    if (GetOpenFileNameA(&ofn))
+        open_path(file);
 }
 
 static void save_dialog()
@@ -324,9 +481,11 @@ static void save_dialog()
         /* default name: the media file's name with .txt */
         const char *base = strrchr(g_file, '\\');
         lstrcpynA(file, base ? base + 1 : g_file, sizeof file - 8);
-        char *dot = strrchr(file, '.');
+        char *dot = g_folder ? NULL : strrchr(file, '.');
         if (dot)
             *dot = 0;
+        if (!file[0]) // a drive's root
+            lstrcpynA(file, "Folder", sizeof file);
         strcat(file, ".txt");
     }
     char dir[MAX_PATH] = "";
@@ -334,7 +493,7 @@ static void save_dialog()
         /* start in the media file's folder */
         lstrcpynA(dir, g_file, sizeof dir);
         char *slash = strrchr(dir, '\\');
-        if (slash)
+        if (slash && !g_folder)
             *slash = 0;
     }
     OPENFILENAMEA ofn;
@@ -400,8 +559,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DROPFILES: {
         HDROP d = (HDROP)wp;
-        if (DragQueryFileA(d, 0, g_file, sizeof g_file))
-            analyse();
+        char path[MAX_PATH];
+        if (DragQueryFileA(d, 0, path, sizeof path))
+            open_path(path);
         DragFinish(d);
         return 0;
     }
@@ -409,6 +569,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (LOWORD(wp)) {
         case IDM_OPEN:
             open_dialog();
+            return 0;
+        case IDM_OPENFOLDER:
+            open_folder_dialog();
             return 0;
         case IDM_SAVE:
             save_dialog();
@@ -451,7 +614,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     LoadLibraryA("riched32.dll");
     InitCommonControls();
 
-    // command line: one file name, quoted or not
+    // command line: one file or folder name, quoted or not
+    char arg[MAX_PATH] = "";
     if (cmd && *cmd) {
         const char *s = cmd;
         while (*s == ' ')
@@ -459,12 +623,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
         if (*s == '"') {
             const char *e = strchr(++s, '"');
             size_t n = e ? (size_t)(e - s) : strlen(s);
-            if (n >= sizeof g_file)
-                n = sizeof g_file - 1;
-            memcpy(g_file, s, n);
-            g_file[n] = 0;
+            if (n >= sizeof arg)
+                n = sizeof arg - 1;
+            memcpy(arg, s, n);
+            arg[n] = 0;
         } else {
-            lstrcpynA(g_file, s, sizeof g_file);
+            lstrcpynA(arg, s, sizeof arg);
         }
     }
 
@@ -485,7 +649,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
                            NULL, hi, NULL);
     ShowWindow(g_main, show);
     UpdateWindow(g_main);
-    analyse();
+    open_path(arg);
 
     HACCEL acc = LoadAcceleratorsA(hi, MAKEINTRESOURCEA(IDR_ACCEL));
     MSG m;

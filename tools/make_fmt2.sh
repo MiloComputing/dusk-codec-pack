@@ -16,3 +16,6 @@ $F $SINE -c:a eac3 -b:a 192k -ac 2 $O/EAC3.MKV
 $F $SINE -c:a dca -strict -2 -b:a 768k -ac 2 $O/DTS.MKV
 $F $SINE -c:a alac -ac 2 $O/ALAC.M4A
 ls -la $O
+
+# the kit's test playlist (run 35): absolute, relative and same-drive entries
+printf '#EXTM3U\r\nC:\\SHOW\\DUSK_H264.MP4\r\nFMT\\VP9MP3.MKV\r\nD:\\FMT2\\AC3.MKV\r\n' > $M/TEST.M3U

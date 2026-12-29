@@ -59,7 +59,55 @@
 #define ID_RECENT_FILES 33281
 #define ID_PLAY_REPEAT_ONEFILE 33450
 
+// playlist, favorites (Dusk's own IDs)
+#define IDD_FAVADD 133
+#define IDD_FAVORG 134
+#define IDC_FAV_NAME 1002
+#define IDC_FAV_POS 1003
+#define IDC_FAV_LIST 1004
+#define IDC_FAV_DELETE 1005
+#define IDC_FAV_UP 1006
+#define IDC_FAV_DOWN 1007
+#define IDC_PLAYLIST 1008
+#define ID_VIEW_PLAYLIST 40010
+#define ID_FAVORITES_ADD 40011
+#define ID_FAVORITES_ORGANIZE 40012
+#define ID_FAVORITES 40013
+#define ID_PL_PLAY 40014
+#define ID_PL_ADD 40015
+#define ID_PL_REMOVE 40016
+#define ID_PL_CLEAR 40017
+#define ID_PL_OPEN 40018
+#define ID_PL_SAVE 40019
+
 // dynamic menu ranges (Dusk's own)
 #define ID_RECENT_FIRST 40100 // .. +9
 #define ID_AUDIO_FIRST 40200  // .. +63
 #define ID_FILTER_FIRST 40300 // .. +63
+#define ID_FAV_FIRST 40400    // .. +63
+
+// Options dialog (0.1.31): MPC-HC's tree of pages, with the pages that apply
+#define IDD_OPTIONS 140
+#define IDD_OPT_PLAYER 141
+#define IDD_OPT_FORMATS 142
+#define IDD_OPT_KEYS 143
+#define IDD_OPT_PLAYBACK 144
+#define IDD_OPT_OUTPUT 145
+#define IDD_OPT_FILTERS 146
+#define IDC_OPT_TREE 1100
+#define IDC_OPT_PAGE 1101
+#define IDC_OPT_APPLY 1102
+#define IDC_OPT_SAMEPLAYER 1110
+#define IDC_OPT_HISTORY 1111
+#define IDC_OPT_REMEMBERPOS 1112
+#define IDC_OPT_ONTOP 1113
+#define IDC_OPT_FMTLIST 1120
+#define IDC_OPT_FMTALL 1121
+#define IDC_OPT_FMTNONE 1122
+#define IDC_OPT_KEYLIST 1130
+#define IDC_OPT_VOLUME 1140
+#define IDC_OPT_VOLTXT 1141
+#define IDC_OPT_AUTOZOOM 1142
+#define IDC_OPT_ZOOM 1143
+#define IDC_OPT_AUDIOREN 1150
+#define IDC_OPT_TWEAK 1160

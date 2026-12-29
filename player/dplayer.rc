@@ -35,6 +35,7 @@ BEGIN
         MENUITEM "See&k Bar",                     ID_VIEW_SEEKER
         MENUITEM "&Controls",                     ID_VIEW_CONTROLS
         MENUITEM "St&atus",                       ID_VIEW_STATUS
+        MENUITEM "&Playlist\tCtrl+7",             ID_VIEW_PLAYLIST
         MENUITEM SEPARATOR
         MENUITEM "F&ull Screen\tAlt+Enter",       ID_VIEW_FULLSCREEN
         POPUP "&Zoom"
@@ -60,7 +61,7 @@ BEGIN
             MENUITEM "&Always",                   ID_ONTOP_ALWAYS
             MENUITEM "While &Playing",            ID_ONTOP_WHILEPLAYING
         END
-        MENUITEM "&Options... (Dusk Tweak)\tO",   ID_VIEW_OPTIONS
+        MENUITEM "&Options...\tO",                ID_VIEW_OPTIONS
     END
     POPUP "&Play"
     BEGIN
@@ -94,6 +95,13 @@ BEGIN
         MENUITEM "&Previous\tPage Up",            ID_NAVIGATE_SKIPBACK
         MENUITEM "&Next\tPage Down",              ID_NAVIGATE_SKIPFORWARD
         MENUITEM "&Go To...\tCtrl+G",             ID_NAVIGATE_GOTO
+    END
+    POPUP "F&avorites"
+    BEGIN
+        MENUITEM "&Add to Favorites...",          ID_FAVORITES_ADD
+        MENUITEM "&Organize Favorites...",        ID_FAVORITES_ORGANIZE
+        MENUITEM SEPARATOR
+        MENUITEM "(none)",                        ID_FAVORITES, GRAYED
     END
     POPUP "&Help"
     BEGIN
@@ -130,6 +138,7 @@ BEGIN
     VK_NEXT,        ID_NAVIGATE_SKIPFORWARD,    VIRTKEY
     "G",            ID_NAVIGATE_GOTO,           VIRTKEY, CONTROL
     "A",            ID_STREAM_AUDIO_NEXT,       VIRTKEY
+    "7",            ID_VIEW_PLAYLIST,           VIRTKEY, CONTROL
 END
 
 IDD_GOTO DIALOGEX 0, 0, 186, 60
@@ -162,4 +171,107 @@ BEGIN
     BEGIN
         VALUE "Translation", 0x409, 1252
     END
+END
+
+IDD_FAVADD DIALOGEX 0, 0, 220, 62
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Add to Favorites"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "Name:", -1, 7, 9, 30, 9
+    EDITTEXT        IDC_FAV_NAME, 40, 7, 173, 13, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Remember &position", IDC_FAV_POS, 40, 25, 120, 10
+    DEFPUSHBUTTON   "OK", IDOK, 109, 42, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 163, 42, 50, 14
+END
+
+IDD_FAVORG DIALOGEX 0, 0, 262, 140
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Organize Favorites"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LISTBOX         IDC_FAV_LIST, 7, 7, 192, 126, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    PUSHBUTTON      "&Delete", IDC_FAV_DELETE, 205, 7, 50, 14
+    PUSHBUTTON      "Move &Up", IDC_FAV_UP, 205, 25, 50, 14
+    PUSHBUTTON      "Move Do&wn", IDC_FAV_DOWN, 205, 43, 50, 14
+    DEFPUSHBUTTON   "OK", IDOK, 205, 119, 50, 14
+END
+
+// Options: MPC-HC's tree (Player > Formats, Keys; Playback > Output;
+// Internal Filters), with only the settings Dusk Player has
+IDD_OPTIONS DIALOGEX 0, 0, 340, 206
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Options"
+FONT 8, "MS Sans Serif"
+BEGIN
+    CONTROL         "", IDC_OPT_TREE, "SysTreeView32", TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_DISABLEDRAGDROP | WS_BORDER | WS_TABSTOP, 7, 7, 92, 172
+    LTEXT           "", IDC_OPT_PAGE, 106, 7, 227, 172, NOT WS_VISIBLE
+    DEFPUSHBUTTON   "OK", IDOK, 175, 185, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 229, 185, 50, 14
+    PUSHBUTTON      "&Apply", IDC_OPT_APPLY, 283, 185, 50, 14
+END
+
+IDD_OPT_PLAYER DIALOGEX 0, 0, 227, 172
+STYLE DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+BEGIN
+    GROUPBOX        "Open options", -1, 0, 0, 227, 28
+    AUTOCHECKBOX    "Use the &same player for each media file", IDC_OPT_SAMEPLAYER, 8, 12, 210, 10
+    GROUPBOX        "History", -1, 0, 34, 227, 42
+    AUTOCHECKBOX    "&Keep history of recently opened files", IDC_OPT_HISTORY, 8, 46, 210, 10
+    AUTOCHECKBOX    "Remember file &position", IDC_OPT_REMEMBERPOS, 8, 60, 210, 10
+    GROUPBOX        "Window", -1, 0, 82, 227, 32
+    LTEXT           "Always on &top:", -1, 8, 97, 60, 9
+    COMBOBOX        IDC_OPT_ONTOP, 70, 95, 100, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+END
+
+IDD_OPT_FORMATS DIALOGEX 0, 0, 227, 172
+STYLE DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "File types that open in Dusk Player when you double-click them:", -1, 0, 0, 227, 9
+    CONTROL         "", IDC_OPT_FMTLIST, "SysListView32", LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 0, 12, 170, 140
+    PUSHBUTTON      "&All", IDC_OPT_FMTALL, 177, 12, 50, 14
+    PUSHBUTTON      "&None", IDC_OPT_FMTNONE, 177, 30, 50, 14
+    LTEXT           "A type you clear goes back to the program it had before.", -1, 0, 158, 227, 9
+END
+
+IDD_OPT_KEYS DIALOGEX 0, 0, 227, 172
+STYLE DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "Keys (MPC-HC's default table; they cannot be changed yet):", -1, 0, 0, 227, 9
+    CONTROL         "", IDC_OPT_KEYLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 0, 12, 227, 160
+END
+
+IDD_OPT_PLAYBACK DIALOGEX 0, 0, 227, 172
+STYLE DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+BEGIN
+    GROUPBOX        "Audio", -1, 0, 0, 227, 34
+    LTEXT           "&Volume:", -1, 8, 15, 30, 9
+    CONTROL         "", IDC_OPT_VOLUME, "msctls_trackbar32", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 40, 12, 140, 15
+    LTEXT           "", IDC_OPT_VOLTXT, 184, 15, 30, 9
+    GROUPBOX        "Default zoom", -1, 0, 40, 227, 32
+    AUTOCHECKBOX    "A&uto-zoom:", IDC_OPT_AUTOZOOM, 8, 55, 60, 10
+    COMBOBOX        IDC_OPT_ZOOM, 70, 53, 100, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+END
+
+IDD_OPT_OUTPUT DIALOGEX 0, 0, 227, 172
+STYLE DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+BEGIN
+    GROUPBOX        "DirectShow Video", -1, 0, 0, 227, 40
+    LTEXT           "Dusk Video Renderer (GDI). Dusk Player does not use DirectDraw, which keeps it clear of the DirectDraw faults on Windows Me.", -1, 8, 11, 212, 26
+    GROUPBOX        "Audio Renderer", -1, 0, 46, 227, 44
+    COMBOBOX        IDC_OPT_AUDIOREN, 8, 58, 212, 90, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Used from the next file opened.", -1, 8, 76, 212, 9
+END
+
+IDD_OPT_FILTERS DIALOGEX 0, 0, 227, 172
+STYLE DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "Dusk Splitter, Dusk Video and Dusk Audio are set up in Dusk Tweak: each filter's settings, the file types left to Windows' own filters, and maintenance. These settings apply to every DirectShow player, not only Dusk Player.", -1, 0, 0, 227, 36
+    PUSHBUTTON      "Open Dusk &Tweak...", IDC_OPT_TWEAK, 0, 42, 90, 14
 END

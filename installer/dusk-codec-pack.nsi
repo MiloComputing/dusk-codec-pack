@@ -107,6 +107,9 @@ Section "Filters" SecFilters
   ; "Dusk Info" on every file's right-click menu
   WriteRegStr HKCR "*\shell\DuskInfo" "" "Dusk &Info"
   WriteRegStr HKCR "*\shell\DuskInfo\command" "" '"$INSTDIR\DUSKINFO.EXE" "%1"' 
+  ; and on folders: every media file in it (Dusk Info's Open Folder)
+  WriteRegStr HKCR "Directory\shell\DuskInfo" "" "Dusk &Info"
+  WriteRegStr HKCR "Directory\shell\DuskInfo\command" "" '"$INSTDIR\DUSKINFO.EXE" "%1"' 
   File "${SRCDIR}\README.TXT"
   File "${SRCDIR}\LICENSE.TXT"
 
@@ -149,6 +152,7 @@ Section "Uninstall"
   Delete "$INSTDIR\DUSKINFO.EXE"
   Delete "$INSTDIR\DPLAYER.EXE"
   DeleteRegKey HKCR "*\shell\DuskInfo"
+  DeleteRegKey HKCR "Directory\shell\DuskInfo"
   Delete "$INSTDIR\README.TXT"
   Delete "$INSTDIR\LICENSE.TXT"
   Delete "$INSTDIR\uninstall.exe"

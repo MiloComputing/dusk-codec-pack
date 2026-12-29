@@ -1,10 +1,75 @@
-Dusk Codec Pack 0.1.29 - test kit (thirty-third run: 98 SE with WMP 7.1)
-=========================================================================
+Dusk Codec Pack 0.1.30 - test kit (thirty-fifth run: Dusk Player playlist,
+favorites, remembered positions, Options, Dusk Info folders)
+==========================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
 the w9xcompat layer from Darkside. Do not push, release or publish
 anything. Keep "Turn off monitor" at Never and Automatic Updates off. Only
-Dusk Video changed.
+Dusk Player and Dusk Info changed (and the installer adds "Dusk Info" to
+folders' right-click menu).
+
+Thirty-fifth run (0.1.30)
+-------------------------
+New in Dusk Player (roadmap step 1, MPC-HC's behaviour):
+- Remember file position: a file closed part-way (not in its first or
+  last 5 s) reopens where it was left. Last 20 files, in the registry
+  (HKCU\Software\Dusk\Player, Pos0..Pos19). Played to the end: forgotten.
+- Favorites menu: Add to Favorites... (name, "Remember position"),
+  Organize Favorites... (Delete, Move Up, Move Down), and the list; a
+  favorite opens at its saved position.
+- Playlist bar, View > Playlist (Ctrl+7), above the status bar: opening a
+  file replaces the playlist with it; opening a .m3u/.pls (or dropping
+  several files) fills it. Double-click or Enter plays an entry, Del
+  removes; right-click: Play, Add File..., Remove, Clear, Open Playlist...,
+  Save Playlist... (.m3u or .pls). At the end of a file the next entry
+  plays; Page Down / Page Up move in the playlist when it has more than
+  one entry (else, as before, the next file in the folder). A folder
+  (command line or drop) opens as a playlist of its media files.
+- Options (O, or View > Options...): MPC-HC's tree. Player (same player
+  for each file, keep history, remember file position, always on top),
+  Formats (file types opened by double-click; a cleared type goes back to
+  its previous program, as Dusk Tweak's Undo), Keys (read-only list),
+  Playback (volume, auto-zoom), Output (audio renderer), Internal Filters
+  (opens Dusk Tweak). Settings are saved at once.
+Dusk Info: File > Open Folder... (Ctrl+F), a folder dropped on it, or
+"Dusk Info" on a folder's right-click menu: every media file in the
+folder and the folders under it, in Easy, Text and Tree views.
+
+Steps (98 SE + WMP 7.1 VM, 800x600 16-bit; then the Me VM):
+1. Open SHOW\DUSK_H264.MP4, play to about 6 s, Alt+X; open it again: it
+   starts at about 6 s. Play it to the end, Alt+X, open again: from 0.
+2. Favorites: add one at about 5 s, open another file, choose the
+   favorite: it opens at about 5 s. Organize opens and lists it.
+3. Playlist: open D:\TEST.M3U (three entries, one relative): it plays
+   the first; Ctrl+7 shows the bar; Page Down goes to the next; the 2 s
+   clip ends and the third starts. Save it as .pls, open that: same three.
+4. Restart Dusk Player: playlist bar shown, favorite and positions kept.
+5. Options: each page; set Formats .mkv on, Explorer opens a .mkv in Dusk
+   Player; clear it, the previous program is back. Volume and Auto-zoom
+   survive a restart. Output: the audio renderer chosen is in the graph.
+6. Dusk Info: open D:\FMT2 as a folder; Easy, Text and Tree show all
+   seven files.
+7. Regression: Alt+X closes within a few seconds; Right while playing
+   seeks (Seeking... target, no jump back).
+
+Thirty-fifth run (0.1.30, 98 SE) - result
+-----------------------------------------
+All pass: remembered positions (forgotten in the first/last 5 s and at
+the end), favorites with position, the playlist (M3U/PLS, relative
+entries, next at the end, Page Down, folders), every Options page (a
+.mkv association made and undone, WaveOut chosen and used, volume and
+auto-zoom kept), Dusk Info on a folder, seek and Alt+X. Fixed on the way:
+"Seeking..." on a resumed file, the .pls name in 98's Save dialog, a
+fixed zoom too tall for the screen.
+
+Thirty-fourth run (0.1.29, 98 SE at 24-bit) - result
+----------------------------------------------------
+640x480 True Color (24 bit), the Cirrus driver's only 24-bit mode. All
+pass: DSTEST on 21 clips as at 16-bit; Dusk Video gives the Video
+Renderer RGB24; WMP 7.1 (VP9MP3, DUSK_H264) and MP6.4 show the picture
+right way up; Dusk Player closed within 1-2 s in 5 of 5 Alt+X cycles;
+volume, zoom and window place survive a restart. Found: Dusk Player given
+a folder said "Cannot play this file" (0.1.30 plays the folder's files).
 
 Thirty-third run (0.1.29, 98 SE + WMP 7.1)
 ------------------------------------------
