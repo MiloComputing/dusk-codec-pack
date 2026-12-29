@@ -988,7 +988,7 @@ index 7317a46e..9f4f71c3 100644
      // Correct implied stride for v210
      if (guid == FOURCCMap('012v'))
 diff --git a/decoder/LAVVideo/LAVVideo.cpp b/decoder/LAVVideo/LAVVideo.cpp
-index 9f2d0ef6..23413b20 100644
+index 9f2d0ef6..b0ad11c5 100644
 --- a/decoder/LAVVideo/LAVVideo.cpp
 +++ b/decoder/LAVVideo/LAVVideo.cpp
 @@ -104,7 +104,7 @@ HRESULT CLAVVideo::CreateTrayIcon()
@@ -1132,7 +1132,17 @@ index 9f2d0ef6..23413b20 100644
  
      // unblock delivery again, if we continue receiving frames
      m_bFlushing = FALSE;
-@@ -1432,6 +1446,32 @@ HRESULT CLAVVideo::ReconnectOutput(int width, int height, AVRational ar, DXVA2_E
+@@ -1241,6 +1255,9 @@ HRESULT CLAVVideo::GetDeliveryBuffer(IMediaSample **ppOut, int width, int height
+     AM_MEDIA_TYPE *pmt = nullptr;
+     if (SUCCEEDED((*ppOut)->GetMediaType(&pmt)) && pmt)
+     {
++#ifdef DUSK_W9X
++        DuskVLogType("sample carries new type", pmt, S_OK);
++#endif
+         CMediaType &outMt = m_pOutput->CurrentMediaType();
+         BITMAPINFOHEADER *pBMINew = nullptr;
+         videoFormatTypeHandler(pmt->pbFormat, &pmt->formattype, &pBMINew);
+@@ -1432,6 +1449,32 @@ HRESULT CLAVVideo::ReconnectOutput(int width, int height, AVRational ar, DXVA2_E
               (vih2->dwInterlaceFlags != dwInterlacedFlags));
      }
  
@@ -1165,7 +1175,7 @@ index 9f2d0ef6..23413b20 100644
      if (!bNeedReconnect && bDXVA)
      {
          BITMAPINFOHEADER *pBMI = nullptr;
-@@ -2147,6 +2187,11 @@ HRESULT CLAVVideo::DeliverToRenderer(LAVFrame *pFrame)
+@@ -2147,6 +2190,11 @@ HRESULT CLAVVideo::DeliverToRenderer(LAVFrame *pFrame)
      // Check if we are doing RGB output
      BOOL bRGBOut = (m_PixFmtConverter.GetOutputPixFmt() == LAVOutPixFmt_RGB24 ||
                      m_PixFmtConverter.GetOutputPixFmt() == LAVOutPixFmt_RGB32);
@@ -1177,7 +1187,7 @@ index 9f2d0ef6..23413b20 100644
      // And blend subtitles if we're on YUV output before blending (because the output YUV formats are more complicated
      // to handle)
      if (m_SubtitleConsumer && m_SubtitleConsumer->HasProvider())
-@@ -2333,6 +2378,10 @@ HRESULT CLAVVideo::DeliverToRenderer(LAVFrame *pFrame)
+@@ -2333,6 +2381,10 @@ HRESULT CLAVVideo::DeliverToRenderer(LAVFrame *pFrame)
              int bpp = (mt.subtype == MEDIASUBTYPE_RGB32) ? 4 : 3;
              flip_plane(pDataOut, pBIH->biWidth * bpp, height);
          }
@@ -1188,6 +1198,21 @@ index 9f2d0ef6..23413b20 100644
      }
  
      BOOL bSizeChanged = FALSE;
+@@ -2376,6 +2428,14 @@ HRESULT CLAVVideo::DeliverToRenderer(LAVFrame *pFrame)
+     ReleaseFrame(&pFrame);
+ 
+     hr = m_pOutput->Deliver(pSampleOut);
++#ifdef DUSK_W9X
++    {
++        static LONG nDeliver = 0;
++        LONG n = InterlockedIncrement(&nDeliver);
++        if (n <= 5 || n % 25 == 0 || hr != S_OK)
++            DuskVLog("Deliver #%ld -> %08lx", n, hr);
++    }
++#endif
+     if (FAILED(hr))
+     {
+         DbgLog((LOG_ERROR, 10, L"::Decode(): Deliver failed with hr: %x", hr));
 diff --git a/decoder/LAVVideo/LAVVideo.h b/decoder/LAVVideo/LAVVideo.h
 index 28e2929a..0b095dac 100644
 --- a/decoder/LAVVideo/LAVVideo.h
@@ -1320,16 +1345,95 @@ index e16a3a92..8d5dd29b 100644
  
      switch (Id)
 diff --git a/decoder/LAVVideo/VideoOutputPin.cpp b/decoder/LAVVideo/VideoOutputPin.cpp
-index 7202a433..e930398d 100644
+index 7202a433..e469d858 100644
 --- a/decoder/LAVVideo/VideoOutputPin.cpp
 +++ b/decoder/LAVVideo/VideoOutputPin.cpp
-@@ -31,13 +31,58 @@ CVideoOutputPin::~CVideoOutputPin()
+@@ -31,13 +31,188 @@ CVideoOutputPin::~CVideoOutputPin()
  {
  }
  
 +#ifdef DUSK_W9X
++// Debug log for renderer problems: C:\DUSKVID.LOG, only if C:\DUSKVID.ON exists.
++void DuskVLog(const char *fmt, ...)
++{
++    static int on = -1;
++    if (on < 0)
++        on = GetFileAttributesA("C:\\DUSKVID.ON") != INVALID_FILE_ATTRIBUTES;
++    if (!on)
++        return;
++    char buf[1024];
++    int n = wsprintfA(buf, "%lu ", GetTickCount());
++    va_list ap;
++    va_start(ap, fmt);
++    n += wvsprintfA(buf + n, fmt, ap);
++    va_end(ap);
++    buf[n++] = '\r';
++    buf[n++] = '\n';
++    HANDLE h = CreateFileA("C:\\DUSKVID.LOG", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
++                           FILE_ATTRIBUTE_NORMAL, NULL);
++    if (h != INVALID_HANDLE_VALUE)
++    {
++        DWORD w;
++        SetFilePointer(h, 0, NULL, FILE_END);
++        WriteFile(h, buf, n, &w, NULL);
++        CloseHandle(h);
++    }
++}
++
++void DuskVLogType(const char *what, const AM_MEDIA_TYPE *pmt, HRESULT hr)
++{
++    const BITMAPINFOHEADER *bmi = NULL;
++    RECT rs = {}, rt = {};
++    if (pmt->formattype == FORMAT_VideoInfo && pmt->pbFormat && pmt->cbFormat >= sizeof(VIDEOINFOHEADER))
++    {
++        const VIDEOINFOHEADER *v = (const VIDEOINFOHEADER *)pmt->pbFormat;
++        bmi = &v->bmiHeader; rs = v->rcSource; rt = v->rcTarget;
++    }
++    else if (pmt->formattype == FORMAT_VideoInfo2 && pmt->pbFormat && pmt->cbFormat >= sizeof(VIDEOINFOHEADER2))
++    {
++        const VIDEOINFOHEADER2 *v = (const VIDEOINFOHEADER2 *)pmt->pbFormat;
++        bmi = &v->bmiHeader; rs = v->rcSource; rt = v->rcTarget;
++    }
++    if (!bmi)
++    {
++        DuskVLog("%s: sub %08lx fmt %08lx (no video header) -> %08lx", what, pmt->subtype.Data1, pmt->formattype.Data1, hr);
++        return;
++    }
++    DuskVLog("%s: sub %08lx %s bmi %ldx%ld %dbpp comp %lx size %lu src %ld,%ld,%ld,%ld tgt %ld,%ld,%ld,%ld -> %08lx", what,
++             pmt->subtype.Data1, pmt->formattype == FORMAT_VideoInfo2 ? "VIH2" : "VIH", bmi->biWidth, bmi->biHeight,
++             bmi->biBitCount, bmi->biCompression, bmi->biSizeImage, rs.left, rs.top, rs.right, rs.bottom, rt.left, rt.top,
++             rt.right, rt.bottom, hr);
++}
++#endif
++
++#ifdef DUSK_W9X
 +// Windows' Video Renderer {70E102B0-5556-11CE-97C0-00AA0055595A}
 +static const GUID DUSK_CLSID_VideoRenderer = {0x70e102b0, 0x5556, 0x11ce, {0x97, 0xc0, 0x00, 0xaa, 0x00, 0x55, 0x59, 0x5a}};
++
++static BOOL DuskIsRGB(const GUID &subtype)
++{
++    return subtype == MEDIASUBTYPE_RGB32 || subtype == MEDIASUBTYPE_RGB24 || subtype == MEDIASUBTYPE_RGB565 ||
++           subtype == MEDIASUBTYPE_RGB555;
++}
++
++static BOOL DuskVideoFormat(const AM_MEDIA_TYPE *pmt, const BITMAPINFOHEADER **ppBMI, RECT *pTarget)
++{
++    if (pmt->formattype == FORMAT_VideoInfo && pmt->pbFormat && pmt->cbFormat >= sizeof(VIDEOINFOHEADER))
++    {
++        const VIDEOINFOHEADER *vih = (const VIDEOINFOHEADER *)pmt->pbFormat;
++        *ppBMI = &vih->bmiHeader;
++        *pTarget = vih->rcTarget;
++        return TRUE;
++    }
++    if (pmt->formattype == FORMAT_VideoInfo2 && pmt->pbFormat && pmt->cbFormat >= sizeof(VIDEOINFOHEADER2))
++    {
++        const VIDEOINFOHEADER2 *vih2 = (const VIDEOINFOHEADER2 *)pmt->pbFormat;
++        *ppBMI = &vih2->bmiHeader;
++        *pTarget = vih2->rcTarget;
++        return TRUE;
++    }
++    return FALSE;
++}
 +
 +// For RGB into Windows' Video Renderer, use our own memory allocator rather
 +// than the renderer's. The renderer's hands out DirectDraw surface memory,
@@ -1339,17 +1443,16 @@ index 7202a433..e930398d 100644
 +// card's YUV overlay still works.
 +HRESULT CVideoOutputPin::DecideAllocator(IMemInputPin *pPin, IMemAllocator **ppAlloc)
 +{
-+    BOOL rgb = m_mt.subtype == MEDIASUBTYPE_RGB32 || m_mt.subtype == MEDIASUBTYPE_RGB24 ||
-+               m_mt.subtype == MEDIASUBTYPE_RGB565 || m_mt.subtype == MEDIASUBTYPE_RGB555;
 +    BOOL toVR = FALSE;
 +    PIN_INFO pi = {};
-+    if (rgb && GetConnected() && SUCCEEDED(GetConnected()->QueryPinInfo(&pi)) && pi.pFilter)
++    if (DuskIsRGB(m_mt.subtype) && GetConnected() && SUCCEEDED(GetConnected()->QueryPinInfo(&pi)) && pi.pFilter)
 +    {
 +        CLSID clsid = GUID_NULL;
 +        if (SUCCEEDED(pi.pFilter->GetClassID(&clsid)) && clsid == DUSK_CLSID_VideoRenderer)
 +            toVR = TRUE;
 +        pi.pFilter->Release();
 +    }
++    DuskVLog("DecideAllocator: own allocator %d", toVR);
 +    if (!toVR)
 +        return CTransformOutputPin::DecideAllocator(pPin, ppAlloc);
 +
@@ -1370,6 +1473,58 @@ index 7202a433..e930398d 100644
 +    }
 +    return hr;
 +}
++
++// Log which filter we connected to (see DuskVLog).
++HRESULT CVideoOutputPin::CompleteConnect(IPin *pReceivePin)
++{
++    HRESULT hr = CTransformOutputPin::CompleteConnect(pReceivePin);
++    {
++        PIN_INFO p2 = {};
++        char name[128] = "?";
++        CLSID cls = GUID_NULL;
++        if (SUCCEEDED(pReceivePin->QueryPinInfo(&p2)) && p2.pFilter)
++        {
++            FILTER_INFO fi = {};
++            if (SUCCEEDED(p2.pFilter->QueryFilterInfo(&fi)))
++            {
++                WideCharToMultiByte(CP_ACP, 0, fi.achName, -1, name, sizeof(name), NULL, NULL);
++                if (fi.pGraph)
++                    fi.pGraph->Release();
++            }
++            p2.pFilter->GetClassID(&cls);
++            p2.pFilter->Release();
++        }
++        DuskVLog("CompleteConnect to \"%s\" clsid %08lx", name, cls.Data1);
++        DuskVLogType("  connected", &m_mt, hr);
++    }
++    return hr;
++}
++
++STDMETHODIMP CVideoOutputPin::QueryAccept(const AM_MEDIA_TYPE *pmt)
++{
++    CheckPointer(pmt, E_POINTER);
++    HRESULT hrQA = DuskQueryAccept(pmt);
++    DuskVLogType("QueryAccept", pmt, hrQA);
++    return hrQA;
++}
++
++HRESULT CVideoOutputPin::DuskQueryAccept(const AM_MEDIA_TYPE *pmt)
++{
++    // Any downstream filter: we can't scale. WMP7 puts its own "Generic
++    // Transform Filter" between us and the Video Renderer and asks us for
++    // the size of its video area (640x360 -> 354x199). Saying yes left WMP7's
++    // picture black (run 28), because our frames stay 640x360. A wider type
++    // (a larger stride) is fine; a narrower or shorter one is not.
++    if (IsConnected())
++    {
++        const BITMAPINFOHEADER *bmiNew = nullptr, *bmiCur = nullptr;
++        RECT rcNew = {}, rcCur = {};
++        if (DuskVideoFormat(pmt, &bmiNew, &rcNew) && DuskVideoFormat(&m_mt, &bmiCur, &rcCur) &&
++            (bmiNew->biWidth < bmiCur->biWidth || abs(bmiNew->biHeight) != abs(bmiCur->biHeight)))
++            return S_FALSE;
++    }
++    return CTransformOutputPin::QueryAccept(pmt);
++}
 +#endif
 +
  HRESULT CVideoOutputPin::InitAllocator(IMemAllocator **ppAlloc)
@@ -1384,14 +1539,29 @@ index 7202a433..e930398d 100644
      return hr;
  }
 diff --git a/decoder/LAVVideo/VideoOutputPin.h b/decoder/LAVVideo/VideoOutputPin.h
-index ca384f5c..b67074fd 100644
+index ca384f5c..90e38e0a 100644
 --- a/decoder/LAVVideo/VideoOutputPin.h
 +++ b/decoder/LAVVideo/VideoOutputPin.h
-@@ -26,6 +26,9 @@ class CVideoOutputPin : public CTransformOutputPin
+@@ -19,6 +19,11 @@
+ 
+ #pragma once
+ 
++#ifdef DUSK_W9X
++void DuskVLog(const char *fmt, ...);
++void DuskVLogType(const char *what, const AM_MEDIA_TYPE *pmt, HRESULT hr);
++#endif
++
+ class CVideoOutputPin : public CTransformOutputPin
+ {
+   public:
+@@ -26,6 +31,12 @@ class CVideoOutputPin : public CTransformOutputPin
      virtual ~CVideoOutputPin();
  
      HRESULT InitAllocator(IMemAllocator **ppAlloc);
 +#ifdef DUSK_W9X
++    STDMETHODIMP QueryAccept(const AM_MEDIA_TYPE *pmt);
++    HRESULT DuskQueryAccept(const AM_MEDIA_TYPE *pmt);
++    HRESULT CompleteConnect(IPin *pReceivePin);
 +    HRESULT DecideAllocator(IMemInputPin *pPin, IMemAllocator **ppAlloc);
 +#endif
  
@@ -1488,36 +1658,6 @@ index 8a6b03c8..26708e57 100644
      }
  }
  
-diff --git a/decoder/LAVVideo/decoders/dusk_nohwaccel.cpp b/decoder/LAVVideo/decoders/dusk_nohwaccel.cpp
-new file mode 100644
-index 00000000..4d32c207
---- /dev/null
-+++ b/decoder/LAVVideo/decoders/dusk_nohwaccel.cpp
-@@ -0,0 +1,24 @@
-+/*
-+ *      Dusk Filters: Windows 98/Me have no DXVA2, D3D11, CUDA, Quick Sync or
-+ *      Media Foundation, so the hardware and MFT decoders are left out of the
-+ *      build. LAV Video falls back to its avcodec software decoder.
-+ *
-+ *  This program is free software; you can redistribute it and/or modify
-+ *  it under the terms of the GNU General Public License as published by
-+ *  the Free Software Foundation; either version 2 of the License, or
-+ *  (at your option) any later version.
-+ */
-+
-+#include "stdafx.h"
-+#include "ILAVDecoder.h"
-+
-+ILAVDecoder *CreateDecoderWMV9MFT() { return nullptr; }
-+ILAVDecoder *CreateDecoderCUVID() { return nullptr; }
-+ILAVDecoder *CreateDecoderQuickSync() { return nullptr; }
-+ILAVDecoder *CreateDecoderDXVA2() { return nullptr; }
-+ILAVDecoder *CreateDecoderDXVA2Native() { return nullptr; }
-+ILAVDecoder *CreateDecoderD3D11() { return nullptr; }
-+ILAVDecoder *CreateDecoderMSDKMVC() { return nullptr; }
-+
-+HRESULT VerifyD3D9Device(DWORD &dwIndex, DWORD dwDeviceId) { return E_NOTIMPL; }
-+HRESULT VerifyD3D11Device(DWORD &dwIndex, DWORD dwDeviceId) { return E_NOTIMPL; }
 diff --git a/decoder/LAVVideo/decoders/dxva2/DXVA2SurfaceAllocator.cpp b/decoder/LAVVideo/decoders/dxva2/DXVA2SurfaceAllocator.cpp
 index 127c9e52..7188fe7e 100644
 --- a/decoder/LAVVideo/decoders/dxva2/DXVA2SurfaceAllocator.cpp

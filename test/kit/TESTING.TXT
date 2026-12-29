@@ -1,11 +1,54 @@
-Dusk Codec Pack 0.1.25 - test kit for the Windows Me VM (twenty-eighth run)
+Dusk Codec Pack 0.1.26 - test kit for the Windows Me VM (twenty-ninth run)
 =============================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
-the w9xcompat layer from Darkside. This is the twenty-eighth test, with
-SETUP.EXE 0.1.25. Do not push, release or publish anything. Keep "Turn off
-monitor" at Never and Automatic Updates off. Dusk Video and the installer
-changed; Dusk Player did not.
+the w9xcompat layer from Darkside. This is the twenty-ninth test, with
+SETUP.EXE 0.1.26, the first kit built in the VM session (clean-room build
+from the handoff: FFmpeg DLLs relinked against today's w9xcompat). Do not
+push, release or publish anything. Keep "Turn off monitor" at Never and
+Automatic Updates off. Dusk Video changed; nothing else did.
+
+Twenty-ninth run (0.1.26)
+-------------------------
+Run 28: the WMP7 QUARTZ fault is gone (0 in 10 on the busy 16-bit boot),
+unicows.dll installs, the Color Space Converter drops out (RGB555 here: the
+VM's Cirrus "16-bit" mode is 5-5-5). But WMP7 showed a black video area
+for 640x360 clips at 16 and 24-bit (clock running, no fault); 320x240 was
+fine and 0.1.24 showed the same clip.
+
+Cause (found with a debug log in Dusk Video, below): WMP7 does not connect
+us straight to the Video Renderer. It puts its own "Generic Transform
+Filter" in between, and that filter asks Dusk Video, through QueryAccept,
+for the size of WMP7's video area (640x360 -> 354x199). Dusk Video said
+yes but went on delivering 640x360 frames, and WMP7 showed nothing. In
+0.1.24 the Color Space Converter sat there and refused, so WMP7 scaled the
+picture itself. 320x240 clips fit WMP7's area, so nobody asked.
+
+Change in 0.1.26:
+- Dusk Video's output pin refuses any proposed type that is narrower or
+  shorter than what it delivers (a wider one, i.e. a larger stride, is
+  still fine). Then WMP7 scales, as with 0.1.24.
+- Debug log: if C:\DUSKVID.ON exists, Dusk Video appends to C:\DUSKVID.LOG
+  what it connects to, every QueryAccept and its answer, format changes
+  carried by samples, and Deliver results (first five, every 25th, and
+  every failure). Off when the file isn't there.
+- Unchanged from 0.1.25: own allocator for RGB into the Video Renderer.
+- Checked before this kit, on 0.1.25 with the new Dusk Video copied in:
+  WMP7 shows DUSK_H264.MP4, BENCH\HEVC.MP4 and a 640x360 test clip,
+  scaled into its area (whole frame, matches ffmpeg's scaled frame).
+
+Steps (-cpu pentium3,+sse2):
+1. Fresh 16-bit image, no unicows.dll; SETUP.EXE /S; GPROBE FMT\VP9MP3.MKV,
+   FMT\MPEG2.MPG, SHOW\DUSK_H264.MP4: Dusk Video -> Video Renderer as RGB555
+   (or RGB565 on a 5-6-5 desktop), no Color Space Converter.
+2. WMP7 + SHOW\DUSK_H264.MP4 and WMP7 + BENCH\HEVC.MP4 (640x360): picture,
+   scaled into WMP7's area. MP6.4 + BENCH\HEVC.MP4 at 100%, 50% and 200%.
+3. Run 28's busy boot again (Dr. Watson, BUSY batch, two MP6.4, then WMP7 +
+   VP9MP3.MKV and WMP7 + MPEG2.MPG five times each via WMPRUN). Goal: 0
+   faults, picture every time.
+4. 24-bit: GPROBE DUSK_H264 (RGB24 straight in), WMP7 + DUSK_H264 picture.
+5. Regression for the rebuilt FFmpeg: DSTEST on the 8 MEDIA and 6 FMT clips
+   (RESULT lines as run 28), Dusk Player on a SHOW clip, Dusk Tweak.
 
 Twenty-eighth run (0.1.25)
 --------------------------
