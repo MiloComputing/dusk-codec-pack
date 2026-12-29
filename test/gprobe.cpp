@@ -5,6 +5,7 @@
 #include <windows.h>
 #define STRSAFE_NO_DEPRECATE
 #include <dshow.h>
+#include <mmreg.h>
 #include <stdio.h>
 
 static void guid_str(const GUID &g, char *out)
@@ -70,7 +71,7 @@ static void dump_graph(IGraphBuilder *g)
                 IPin *to = 0;
                 if (p->ConnectedTo(&to) == S_OK) {
                     AM_MEDIA_TYPE mt;
-                    char peer[256] = "", sub[64] = "";
+                    char peer[256] = "", sub[64] = "", fmt[96] = "";
                     PIN_INFO tpi;
                     if (SUCCEEDED(to->QueryPinInfo(&tpi)) && tpi.pFilter) {
                         name_of(tpi.pFilter, peer, sizeof peer);
@@ -78,11 +79,20 @@ static void dump_graph(IGraphBuilder *g)
                     }
                     if (SUCCEEDED(p->ConnectionMediaType(&mt))) {
                         fourcc_or_guid(mt.subtype, sub);
+                        // PCM audio: channels, rate, bits (and the channel mask)
+                        if (mt.formattype == FORMAT_WaveFormatEx && mt.pbFormat && mt.cbFormat >= sizeof(WAVEFORMATEX)) {
+                            const WAVEFORMATEX *w = (const WAVEFORMATEX *)mt.pbFormat;
+                            DWORD mask = 0;
+                            if (w->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mt.cbFormat >= sizeof(WAVEFORMATEXTENSIBLE))
+                                mask = ((const WAVEFORMATEXTENSIBLE *)w)->dwChannelMask;
+                            sprintf(fmt, " (%u ch, %lu Hz, %u bit, tag 0x%04X, mask 0x%lX)", w->nChannels,
+                                    w->nSamplesPerSec, w->wBitsPerSample, w->wFormatTag, mask);
+                        }
                         if (mt.pbFormat) CoTaskMemFree(mt.pbFormat);
                         if (mt.pUnk) mt.pUnk->Release();
                     }
-                    printf("  %s pin \"%s\" -> \"%s\" subtype %s\n",
-                           d == PINDIR_INPUT ? "in " : "out", pn, peer, sub);
+                    printf("  %s pin \"%s\" -> \"%s\" subtype %s%s\n",
+                           d == PINDIR_INPUT ? "in " : "out", pn, peer, sub, fmt);
                     to->Release();
                 } else {
                     printf("  %s pin \"%s\" not connected\n",
