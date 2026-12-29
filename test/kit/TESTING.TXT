@@ -1,12 +1,41 @@
-Dusk Codec Pack 0.1.26 - test kit for the Windows Me VM (twenty-ninth run)
-=============================================================================
+Dusk Codec Pack 0.1.27 - test kit for the Windows Me VM (thirtieth run)
+==========================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
-the w9xcompat layer from Darkside. This is the twenty-ninth test, with
-SETUP.EXE 0.1.26, the first kit built in the VM session (clean-room build
-from the handoff: FFmpeg DLLs relinked against today's w9xcompat). Do not
-push, release or publish anything. Keep "Turn off monitor" at Never and
-Automatic Updates off. Dusk Video changed; nothing else did.
+the w9xcompat layer from Darkside. This is the thirtieth test, with
+SETUP.EXE 0.1.27. Do not push, release or publish anything. Keep "Turn off
+monitor" at Never and Automatic Updates off. Only Dusk Player changed; FMT2\
+is new (formats never tested before).
+
+Thirtieth run (0.1.27)
+----------------------
+Changes in Dusk Player (handoff section 8):
+- At the end the time shows the full length (00:00:15 / 00:00:15), and the
+  seek bar sits at the end. Before, the clock stopped at the last frame's
+  start and showed 00:00:14.
+- After Finished no toolbar button stays pressed (Pause did).
+- Auto Fit shows the video 1:1 whenever the whole window fits on the work
+  area (640x360 on 800x600), and only shrinks larger video to fit. Before,
+  it capped the video at 2/3 of the work area, so 640x360 came out at 83%.
+
+New clips in FMT2\ (tools/make_fmt2.sh): THEORA.OGV (Theora + Vorbis, the
+VP9MP3 test pattern), VORBIS.OGG, AC3.MKV, AC3_51.MKV (5.1), EAC3.MKV,
+DTS.MKV (DTS core), ALAC.M4A. All 8 s, 440 Hz. FFmpeg has no VC-1 encoder,
+so VC-1 is still untested.
+
+Steps (-cpu pentium3,+sse2, fresh 16-bit image):
+1. SETUP.EXE /S. Dusk Player, View > Zoom > Auto Fit, open
+   SHOW\DUSK_H264.MP4 (640x360): the video area is 640x360. Open
+   FMT\VP9MP3.MKV (320x240): 320x240.
+2. Let a clip play to the end: "Finished", 00:00:15 / 00:00:15 (or the
+   clip's length), seek bar at the end, no toolbar button pressed. Then
+   Space plays from the start; Play, Pause and Stop still show their state.
+3. DSTEST and GPROBE on every FMT2 clip: decoded to the end, no errors.
+   Dusk Player on THEORA.OGV (picture, sound), AC3_51.MKV and DTS.MKV
+   (sound, no error).
+4. Regression: run 27's settings check (volume, zoom, recent files, window
+   position kept), Alt+X closes within a few seconds, DSTEST on MEDIA and
+   FMT as run 29.
 
 Twenty-ninth run (0.1.26)
 -------------------------

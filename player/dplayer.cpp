@@ -762,7 +762,8 @@ static const char *toolbar_tip(UINT cmd)
     return NULL;
 }
 
-// 0 stopped, 1 playing, 2 paused: the checked button of Play/Pause/Stop
+// 0 stopped, 1 playing, 2 paused: the checked button of Play/Pause/Stop;
+// -1 (finished) leaves none of them pressed
 static void set_play_state(int st)
 {
     SendMessageA(g_toolbar, TB_CHECKBUTTON, ID_PLAY_PLAY, MAKELONG(st == 1, 0));
@@ -857,28 +858,28 @@ static void zoom(int pct)
         return;
     if (arx > 0 && ary > 0)
         w = MulDiv(h, arx, ary); // display width
-    if (pct == 0)
-    {
-        // auto fit: as large as possible within 2/3 of the work area
-        RECT work;
-        SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
-        int mw = (work.right - work.left) * 2 / 3, mh = (work.bottom - work.top) * 2 / 3;
-        pct = 100;
-        if (w > mw || h > mh)
-            pct = std::min(MulDiv(mw, 100, w), MulDiv(mh, 100, h));
-    }
-    w = MulDiv(w, pct, 100);
-    h = MulDiv(h, pct, 100);
     RECT video, client, win;
     GetWindowRect(g_video, &video);
     GetClientRect(g_main, &client);
     GetWindowRect(g_main, &win);
     int extraW = (win.right - win.left) - (video.right - video.left);
     int extraH = (win.bottom - win.top) - (video.bottom - video.top);
-    // keep the whole window on the work area (a saved position can put a
-    // larger video past the bottom of an 800x600 screen)
     RECT work;
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+    if (pct == 0)
+    {
+        // auto fit: 1:1 when the whole window fits on the work area (640x360
+        // on 800x600 does), else as large as fits. 0.1.26 capped the video at
+        // 2/3 of the work area and so shrank 640x360 to 83%.
+        int mw = (work.right - work.left) - extraW, mh = (work.bottom - work.top) - extraH;
+        pct = 100;
+        if (mw > 0 && mh > 0 && (w > mw || h > mh))
+            pct = std::min(MulDiv(mw, 100, w), MulDiv(mh, 100, h));
+    }
+    w = MulDiv(w, pct, 100);
+    h = MulDiv(h, pct, 100);
+    // keep the whole window on the work area (a saved position can put a
+    // larger video past the bottom of an 800x600 screen)
     int ww = w + extraW, wh = h + extraH, x = win.left, y = win.top;
     if (x + ww > work.right)
         x = work.right - ww;
@@ -1563,7 +1564,7 @@ static void end_of_file()
         g_renderer->CancelStep();
     graph_post(G_PAUSE, 0, 1.0, "Finished");
     g_target = 2;
-    set_play_state(2);
+    set_play_state(-1);
     apply_ontop(FALSE);
     g_ended = TRUE;
     g_endPos = g_lastPos;
@@ -1648,6 +1649,10 @@ static void update_ui()
     if (g_seekPending && (!g_renderer || (g_renderer->Flushes() != g_seekFlushBase && g_renderer->PicturePos(&dummy)) ||
                           GetTickCount() - g_seekTick > 60000))
         g_seekPending = FALSE;
+    // at the end the clock stops at the last frame's start (14.96 s of 15 s):
+    // show the full length, like the duration next to it
+    if (g_ended && g_duration > 0)
+        cur = g_duration;
     if (g_duration > 0 && !g_seekDragging)
         SendMessageA(g_seek, TBM_SETPOS, TRUE, (LPARAM)(cur * 1000 / g_duration));
     format_time(cur, a, sizeof a);
