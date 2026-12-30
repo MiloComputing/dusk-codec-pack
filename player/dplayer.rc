@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "resource.h"
 #include "dusk_version.h"
+#include "assoc.h"
 
 IDI_APP ICON "dplayer.ico"
 
@@ -245,11 +246,12 @@ IDD_OPT_FORMATS DIALOGEX 0, 0, 227, 172
 STYLE DS_CONTROL | WS_CHILD
 FONT 8, "MS Sans Serif"
 BEGIN
-    LTEXT           "File types that open in Dusk Player when you double-click them:", -1, 0, 0, 227, 9
-    CONTROL         "", IDC_OPT_FMTLIST, "SysListView32", LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 0, 12, 170, 140
-    PUSHBUTTON      "&All", IDC_OPT_FMTALL, 177, 12, 50, 14
-    PUSHBUTTON      "&None", IDC_OPT_FMTNONE, 177, 30, 50, 14
-    LTEXT           "A type you clear goes back to the program it had before.", -1, 0, 158, 227, 9
+    LTEXT           "The player that opens each type when you double-click a file. Select types, pick a player, then Set.", -1, 0, 0, 227, 18
+    CONTROL         "", IDC_FT_LIST, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 0, 20, 227, 116
+    PUSHBUTTON      "Select &All", IDC_FT_ALL, 0, 141, 45, 14
+    COMBOBOX        IDC_FT_PLAYER, 50, 142, 125, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "&Set", IDC_FT_SET, 180, 141, 47, 14
+    LTEXT           "Changes are made with OK or Apply.", -1, 0, 162, 227, 9
 END
 
 IDD_OPT_KEYS DIALOGEX 0, 0, 227, 172

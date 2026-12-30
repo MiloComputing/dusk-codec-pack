@@ -43,9 +43,12 @@ Start > Programs > Dusk Codec Pack > Dusk Tweak shows the filters'
 status and versions, opens each filter's settings, and has:
 - "Leave to Windows' own filters": WAV, MP3 and MPEG-1 files are played
   by Windows' own filters by default. Untick to let Dusk play them too.
-- "Open with Dusk Player": makes .mkv, .webm, .mp4 and other types open in
-  Dusk Player when double-clicked ("Undo" restores the previous ones).
-  Dusk Player's Options > Formats does the same type by type.
+- File types: "Choose players" picks, type by type, which player opens
+  .mkv, .webm, .mp4 and the other types on a double-click: Dusk Player,
+  Windows Media Player or Media Player 6.4 (those the computer has), or
+  the program the type had before. "Restore all" puts every type back.
+  Setup asks the same on its File types page, and Dusk Player's
+  Options > Formats has the same list.
 - "Reset all Dusk settings" and "Find broken DirectShow filters".
 
 Dusk Player

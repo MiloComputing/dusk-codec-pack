@@ -18,6 +18,7 @@
 #include <string.h>
 #include "resource.h"
 #include "dusk_version.h"
+#include "assoc.h"
 
 #define APPNAME "Dusk Tweak"
 
@@ -36,10 +37,6 @@ static FILTER filters[] = {
 #define NFILTERS (sizeof filters / sizeof filters[0])
 
 /* Extensions Dusk can associate with Media Player. */
-static const char *exts[] = {".mkv", ".mka", ".webm", ".mp4", ".m4a", ".m4v", ".mov", ".flv", ".ogg",
-                             ".ogv", ".opus", ".flac", ".ts", ".m2ts", ".vob", ".3gp"};
-#define NEXTS (sizeof exts / sizeof exts[0])
-#define PROGID "DuskCodecPack.Media"
 
 static HINSTANCE hInst;
 
@@ -81,18 +78,6 @@ static BOOL reg_set_dword(HKEY root, const char *path, const char *value, DWORD 
     if (RegCreateKeyExA(root, path, 0, NULL, 0, KEY_WRITE, NULL, &k, &disp) != ERROR_SUCCESS)
         return FALSE;
     ok = RegSetValueExA(k, value, 0, REG_DWORD, (const BYTE *)&v, sizeof v) == ERROR_SUCCESS;
-    RegCloseKey(k);
-    return ok;
-}
-
-static BOOL reg_set_str(HKEY root, const char *path, const char *value, const char *s)
-{
-    HKEY k;
-    DWORD disp;
-    BOOL ok;
-    if (RegCreateKeyExA(root, path, 0, NULL, 0, KEY_WRITE, NULL, &k, &disp) != ERROR_SUCCESS)
-        return FALSE;
-    ok = RegSetValueExA(k, value, 0, REG_SZ, (const BYTE *)s, (DWORD)strlen(s) + 1) == ERROR_SUCCESS;
     RegCloseKey(k);
     return ok;
 }
@@ -279,107 +264,59 @@ static BOOL save_formats(HWND dlg)
     return ok;
 }
 
-/* ---- file associations ---- */
-
-/* Dusk Player next to Dusk Tweak if it is there, else Media Player 6.4,
-   which every 9x system with DirectX has. *dusk tells which one. */
-static BOOL player_path(char *out, DWORD size, BOOL *dusk)
-{
-    char *s;
-    GetModuleFileNameA(NULL, out, size);
-    if ((s = strrchr(out, '\\')) != NULL) {
-        s[1] = 0;
-        strncat(out, "DPLAYER.EXE", size - strlen(out) - 1);
-        if (file_exists(out)) {
-            *dusk = TRUE;
-            return TRUE;
-        }
-    }
-    *dusk = FALSE;
-    if (reg_get_str(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\mplayer2.exe",
-                    NULL, out, size) && file_exists(out))
-        return TRUE;
-    if (GetEnvironmentVariableA("ProgramFiles", out, size) == 0) {
-        GetWindowsDirectoryA(out, size);
-        if ((s = strchr(out, '\\')) != NULL)
-            s[1] = 0;
-        strncat(out, "Program Files", size - strlen(out) - 1);
-    }
-    strncat(out, "\\Windows Media Player\\mplayer2.exe", size - strlen(out) - 1);
-    return file_exists(out);
-}
-
-static int count_associated(void)
-{
-    unsigned i;
-    int n = 0;
-    for (i = 0; i < NEXTS; i++) {
-        char cls[128];
-        if (reg_get_str(HKEY_CLASSES_ROOT, exts[i], NULL, cls, sizeof cls) && !lstrcmpiA(cls, PROGID))
-            n++;
-    }
-    return n;
-}
+/* ---- file associations (common/assoc.c) ---- */
 
 static void refresh_assoc(HWND dlg)
 {
-    char line[96];
-    _snprintf(line, sizeof line, "%d of %u file types are associated with Dusk.", count_associated(),
-              (unsigned)NEXTS);
+    char line[160];
+    unsigned i, n[ASSOC_NPLAYERS] = {0};
+    for (i = 0; i < assoc_ntypes; i++)
+        n[assoc_get(i, NULL, 0)]++;
+    if (n[ASSOC_DUSK] + n[ASSOC_WMP] + n[ASSOC_MP64] == 0)
+        _snprintf(line, sizeof line, "Dusk has not changed which programs open the %u file types.", assoc_ntypes);
+    else
+        _snprintf(line, sizeof line, "Of %u file types: Dusk Player %u, Windows Media Player %u, Media Player 6.4 %u.",
+                  assoc_ntypes, n[ASSOC_DUSK], n[ASSOC_WMP], n[ASSOC_MP64]);
     line[sizeof line - 1] = 0;
     SetDlgItemTextA(dlg, IDC_ST_ASSOC, line);
 }
 
-static void associate(HWND dlg)
+static INT_PTR CALLBACK filetypes_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
-    char player[MAX_PATH], cmd[MAX_PATH + 32], icon[MAX_PATH + 8];
-    unsigned i;
-    BOOL dusk = FALSE;
-    if (!player_path(player, sizeof player, &dusk)) {
-        MessageBoxA(dlg, "Neither Dusk Player nor Media Player (mplayer2.exe) was found.", APPNAME,
-                    MB_OK | MB_ICONSTOP);
-        return;
-    }
-    if (dusk)
-        _snprintf(cmd, sizeof cmd, "\"%s\" \"%%1\"", player);
-    else
-        _snprintf(cmd, sizeof cmd, "\"%s\" /Play \"%%1\"", player);
-    cmd[sizeof cmd - 1] = 0;
-    _snprintf(icon, sizeof icon, "%s,0", player);
-    icon[sizeof icon - 1] = 0;
-    reg_set_str(HKEY_CLASSES_ROOT, PROGID, NULL, "Dusk Codec Pack media file");
-    reg_set_str(HKEY_CLASSES_ROOT, PROGID "\\DefaultIcon", NULL, icon);
-    reg_set_str(HKEY_CLASSES_ROOT, PROGID "\\shell\\open\\command", NULL, cmd);
-    for (i = 0; i < NEXTS; i++) {
-        char prev[128], key[64];
-        /* remember what the extension pointed to, to restore it later */
-        if (reg_get_str(HKEY_CLASSES_ROOT, exts[i], NULL, prev, sizeof prev) && prev[0] &&
-            lstrcmpiA(prev, PROGID) != 0) {
-            _snprintf(key, sizeof key, "Software\\Dusk\\Associations");
-            reg_set_str(HKEY_LOCAL_MACHINE, key, exts[i], prev);
+    (void)lp;
+    switch (msg) {
+    case WM_INITDIALOG:
+        assoc_ui_init(dlg);
+        return TRUE;
+    case WM_COMMAND:
+        if (assoc_ui_command(dlg, LOWORD(wp)))
+            return TRUE;
+        if (LOWORD(wp) == IDOK) {
+            assoc_ui_apply(dlg);
+            EndDialog(dlg, IDOK);
+            return TRUE;
         }
-        reg_set_str(HKEY_CLASSES_ROOT, exts[i], NULL, PROGID);
+        if (LOWORD(wp) == IDCANCEL) {
+            EndDialog(dlg, IDCANCEL);
+            return TRUE;
+        }
+        break;
     }
-    /* tell Explorer */
-    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    return FALSE;
+}
+
+static void choose_players(HWND dlg)
+{
+    DialogBoxParamA(hInst, MAKEINTRESOURCEA(IDD_FILETYPES), dlg, filetypes_proc, 0);
     refresh_assoc(dlg);
 }
 
 static void unassociate(HWND dlg)
 {
-    unsigned i;
-    for (i = 0; i < NEXTS; i++) {
-        char cls[128], prev[128];
-        if (!reg_get_str(HKEY_CLASSES_ROOT, exts[i], NULL, cls, sizeof cls) || lstrcmpiA(cls, PROGID) != 0)
-            continue; /* not ours: leave it */
-        if (reg_get_str(HKEY_LOCAL_MACHINE, "Software\\Dusk\\Associations", exts[i], prev, sizeof prev) && prev[0])
-            reg_set_str(HKEY_CLASSES_ROOT, exts[i], NULL, prev);
-        else
-            reg_delete_tree(HKEY_CLASSES_ROOT, exts[i]);
-    }
-    reg_delete_tree(HKEY_CLASSES_ROOT, PROGID);
-    reg_delete_tree(HKEY_LOCAL_MACHINE, "Software\\Dusk\\Associations");
-    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    if (dlg && MessageBoxA(dlg, "Put back the programs every file type had before Dusk changed it?", APPNAME,
+                           MB_YESNO | MB_ICONQUESTION) != IDYES)
+        return;
+    assoc_restore_all();
     if (dlg)
         refresh_assoc(dlg);
 }
@@ -523,7 +460,7 @@ static INT_PTR CALLBACK dlgproc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             reregister(dlg);
             return TRUE;
         case IDC_ASSOC:
-            associate(dlg);
+            choose_players(dlg);
             return TRUE;
         case IDC_UNASSOC:
             unassociate(dlg);
@@ -575,6 +512,12 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
     /* "dusktwk /reregister": for the installer and for scripts */
     if (cmd && !lstrcmpiA(cmd, "/reregister")) {
         reregister(NULL);
+        return 0;
+    }
+    /* "dusktwk /assoc .mkv=wmp all=dusk ...": the installer's File types
+       page (choices: dusk, wmp, mp64, restore, keep) */
+    if (cmd && !_strnicmp(cmd, "/assoc ", 7)) {
+        assoc_apply_args(cmd + 7);
         return 0;
     }
     /* "dusktwk /unassociate": used by the uninstaller */

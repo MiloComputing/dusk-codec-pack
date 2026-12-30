@@ -21,6 +21,7 @@
 #include "renderer.h"
 #include "resource.h"
 #include "dusk_version.h"
+#include "assoc.h"
 
 #define APPNAME "Dusk Player"
 #define REGKEY "Software\\Dusk\\Player"
@@ -2753,100 +2754,6 @@ static void start_subs(const std::string &path)
 
 // ---- Options dialog (MPC-HC's Options tree, with the pages that apply) ----
 
-// file types, as Dusk Tweak's list; the same ProgID and backup key, so Dusk
-// Tweak's Undo and the uninstaller put back what these change
-static const struct
-{
-    const char *ext, *desc;
-} FORMATS[] = {{".mkv", "Matroska video"}, {".mka", "Matroska audio"}, {".webm", "WebM video"},
-               {".mp4", "MPEG-4 video"},   {".m4a", "MPEG-4 audio"},   {".m4v", "MPEG-4 video"},
-               {".mov", "QuickTime movie"}, {".flv", "Flash video"},   {".ogg", "Ogg audio"},
-               {".ogv", "Ogg video"},       {".opus", "Opus audio"},   {".flac", "FLAC audio"},
-               {".ts", "MPEG transport stream"}, {".m2ts", "Blu-ray stream"}, {".vob", "DVD video"},
-               {".3gp", "3GP video"}};
-#define NFORMATS (sizeof FORMATS / sizeof FORMATS[0])
-#define DUSK_PROGID "DuskCodecPack.Media"
-#define ASSOC_BACKUP "Software\\Dusk\\Associations"
-#ifndef LVS_EX_CHECKBOXES
-#define LVS_EX_CHECKBOXES 0x00000004
-#endif
-#ifndef LVS_EX_FULLROWSELECT
-#define LVS_EX_FULLROWSELECT 0x00000020
-#endif
-#ifndef LVM_SETEXTENDEDLISTVIEWSTYLE
-#define LVM_SETEXTENDEDLISTVIEWSTYLE (LVM_FIRST + 54)
-#endif
-
-static BOOL reg_str(HKEY root, const char *path, const char *name, char *out, DWORD size)
-{
-    HKEY k;
-    out[0] = 0;
-    if (RegOpenKeyExA(root, path, 0, KEY_READ, &k) != ERROR_SUCCESS)
-        return FALSE;
-    DWORD type = 0;
-    LONG r = RegQueryValueExA(k, name, NULL, &type, (BYTE *)out, &size);
-    RegCloseKey(k);
-    if (r != ERROR_SUCCESS || type != REG_SZ)
-    {
-        out[0] = 0;
-        return FALSE;
-    }
-    return TRUE;
-}
-
-static void reg_put_str(HKEY root, const char *path, const char *name, const char *v)
-{
-    HKEY k;
-    if (RegCreateKeyExA(root, path, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL) == ERROR_SUCCESS)
-    {
-        RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)strlen(v) + 1);
-        RegCloseKey(k);
-    }
-}
-
-static BOOL format_associated(int i)
-{
-    char cls[128];
-    return reg_str(HKEY_CLASSES_ROOT, FORMATS[i].ext, NULL, cls, sizeof cls) && !lstrcmpiA(cls, DUSK_PROGID);
-}
-
-static void set_format(int i, BOOL on)
-{
-    const char *ext = FORMATS[i].ext;
-    char cls[128], prev[128];
-    BOOL now = format_associated(i);
-    if (on && !now)
-    {
-        char exe[MAX_PATH], v[MAX_PATH + 16];
-        GetModuleFileNameA(NULL, exe, sizeof exe);
-        _snprintf(v, sizeof v, "\"%s\" \"%%1\"", exe);
-        v[sizeof v - 1] = 0;
-        reg_put_str(HKEY_CLASSES_ROOT, DUSK_PROGID "\\shell\\open\\command", NULL, v);
-        _snprintf(v, sizeof v, "%s,0", exe);
-        v[sizeof v - 1] = 0;
-        reg_put_str(HKEY_CLASSES_ROOT, DUSK_PROGID "\\DefaultIcon", NULL, v);
-        reg_put_str(HKEY_CLASSES_ROOT, DUSK_PROGID, NULL, "Dusk Codec Pack media file");
-        // what the type pointed to, for Undo
-        if (reg_str(HKEY_CLASSES_ROOT, ext, NULL, cls, sizeof cls) && cls[0])
-            reg_put_str(HKEY_LOCAL_MACHINE, ASSOC_BACKUP, ext, cls);
-        reg_put_str(HKEY_CLASSES_ROOT, ext, NULL, DUSK_PROGID);
-    }
-    else if (!on && now)
-    {
-        if (reg_str(HKEY_LOCAL_MACHINE, ASSOC_BACKUP, ext, prev, sizeof prev) && prev[0])
-            reg_put_str(HKEY_CLASSES_ROOT, ext, NULL, prev);
-        else
-        {
-            HKEY k;
-            if (RegOpenKeyExA(HKEY_CLASSES_ROOT, ext, 0, KEY_WRITE, &k) == ERROR_SUCCESS)
-            {
-                RegDeleteValueA(k, NULL);
-                RegCloseKey(k);
-            }
-        }
-    }
-}
-
 // the audio renderers DirectShow knows, by name
 static std::vector<std::string> audio_renderers()
 {
@@ -3027,20 +2934,6 @@ static void lv_item(HWND lv, int row, int col, const char *text)
     SendMessageA(lv, col ? LVM_SETITEMTEXTA : LVM_INSERTITEMA, row, (LPARAM)&it);
 }
 
-static void lv_check(HWND lv, int row, BOOL on)
-{
-    LVITEMA it;
-    memset(&it, 0, sizeof it);
-    it.stateMask = LVIS_STATEIMAGEMASK;
-    it.state = INDEXTOSTATEIMAGEMASK(on ? 2 : 1);
-    SendMessageA(lv, LVM_SETITEMSTATE, row, (LPARAM)&it);
-}
-
-static BOOL lv_checked(HWND lv, int row)
-{
-    return ((SendMessageA(lv, LVM_GETITEMSTATE, row, LVIS_STATEIMAGEMASK) >> 12) - 1) == 1;
-}
-
 static void opt_volume_text(HWND page)
 {
     char t[16];
@@ -3065,22 +2958,8 @@ static void opt_fill(int pg, HWND page)
         break;
     }
     case PG_FORMATS:
-    {
-        HWND lv = GetDlgItem(page, IDC_OPT_FMTLIST);
-        SendMessageA(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT,
-                     LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
-        RECT r;
-        GetClientRect(lv, &r);
-        lv_column(lv, 0, "Type", 60);
-        lv_column(lv, 1, "Description", r.right - 60 - GetSystemMetrics(SM_CXVSCROLL));
-        for (int i = 0; i < (int)NFORMATS; i++)
-        {
-            lv_item(lv, i, 0, FORMATS[i].ext);
-            lv_item(lv, i, 1, FORMATS[i].desc);
-            lv_check(lv, i, format_associated(i));
-        }
+        assoc_ui_init(page); // common/assoc.c, the same panel as Dusk Tweak's
         break;
-    }
     case PG_KEYS:
     {
         HWND lv = GetDlgItem(page, IDC_OPT_KEYLIST);
@@ -3163,19 +3042,7 @@ static void opt_apply()
         apply_ontop(is_playing());
     }
 
-    HWND lv = GetDlgItem(g_pages[PG_FORMATS], IDC_OPT_FMTLIST);
-    BOOL changed = FALSE;
-    for (int i = 0; i < (int)NFORMATS; i++)
-    {
-        BOOL on = lv_checked(lv, i);
-        if (on != format_associated(i))
-        {
-            set_format(i, on);
-            changed = TRUE;
-        }
-    }
-    if (changed)
-        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    assoc_ui_apply(g_pages[PG_FORMATS]);
 
     p = g_pages[PG_PLAYBACK];
     int vol = (int)SendDlgItemMessageA(p, IDC_OPT_VOLUME, TBM_GETPOS, 0, 0);
@@ -3209,13 +3076,10 @@ static INT_PTR CALLBACK optpage_proc(HWND page, UINT msg, WPARAM wp, LPARAM lp)
             opt_volume_text(page);
         return TRUE;
     case WM_COMMAND:
+        if (assoc_ui_command(page, LOWORD(wp)))
+            return TRUE;
         switch (LOWORD(wp))
         {
-        case IDC_OPT_FMTALL:
-        case IDC_OPT_FMTNONE:
-            for (int i = 0; i < (int)NFORMATS; i++)
-                lv_check(GetDlgItem(page, IDC_OPT_FMTLIST), i, LOWORD(wp) == IDC_OPT_FMTALL);
-            return TRUE;
         case IDC_OPT_AUTOZOOM:
             EnableWindow(GetDlgItem(page, IDC_OPT_ZOOM), IsDlgButtonChecked(page, IDC_OPT_AUTOZOOM) == BST_CHECKED);
             return TRUE;

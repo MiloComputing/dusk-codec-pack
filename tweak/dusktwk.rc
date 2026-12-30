@@ -1,6 +1,7 @@
 #include <windows.h>
 #include "resource.h"
 #include "dusk_version.h"
+#include "assoc.h"
 
 IDI_APP ICON "dusktwk.ico"
 
@@ -26,8 +27,8 @@ BEGIN
 
     GROUPBOX        "File types", -1, 7, 152, 286, 44
     LTEXT           "", IDC_ST_ASSOC, 14, 164, 274, 9
-    PUSHBUTTON      "Open with Dusk Player", IDC_ASSOC, 14, 177, 90, 13
-    PUSHBUTTON      "Undo", IDC_UNASSOC, 110, 177, 50, 13
+    PUSHBUTTON      "Choose &players...", IDC_ASSOC, 14, 177, 90, 13
+    PUSHBUTTON      "&Restore all", IDC_UNASSOC, 110, 177, 60, 13
 
     GROUPBOX        "Maintenance", -1, 7, 200, 286, 40
     PUSHBUTTON      "Reset all Dusk settings", IDC_RESET, 14, 215, 100, 13
@@ -59,4 +60,20 @@ BEGIN
     BEGIN
         VALUE "Translation", 0x409, 1252
     END
+END
+
+// File types: which player opens each type (common/assoc.c)
+IDD_FILETYPES DIALOGEX 0, 0, 300, 196
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "File types"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT           "Choose the player that opens each type when you double-click a file. Select types, pick a player, then Set.", -1, 7, 7, 286, 18
+    CONTROL         "", IDC_FT_LIST, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 7, 27, 286, 120
+    PUSHBUTTON      "Select &All", IDC_FT_ALL, 7, 152, 50, 14
+    LTEXT           "Open &with:", -1, 66, 155, 38, 9
+    COMBOBOX        IDC_FT_PLAYER, 106, 153, 130, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "&Set", IDC_FT_SET, 243, 152, 50, 14
+    DEFPUSHBUTTON   "OK", IDOK, 189, 175, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 243, 175, 50, 14
 END

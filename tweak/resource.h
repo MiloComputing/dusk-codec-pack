@@ -1,4 +1,5 @@
 #define IDD_MAIN 100
+#define IDD_FILETYPES 101
 #define IDI_APP 101
 #define IDC_ST_SPLITTER 1001
 #define IDC_ST_VIDEO 1002

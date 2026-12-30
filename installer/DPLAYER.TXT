@@ -84,8 +84,9 @@ Options
 O, or View > Options:
 - Player: one Dusk Player for every file, the recent files list,
   remembering where you stopped, always on top.
-- Formats: the file types that open in Dusk Player when you double-click
-  them. A type you clear goes back to the program it had before.
+- Formats: which player opens each file type on a double-click: Dusk
+  Player, Windows Media Player, Media Player 6.4, or the program the type
+  had before. Select types, choose the player, Set, then OK.
 - Keys: the keys, as above.
 - Playback: the volume, and the size the window takes for a new file.
 - Output: the sound device (System Default, or a DirectSound or WaveOut
