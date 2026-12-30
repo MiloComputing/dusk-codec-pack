@@ -2,10 +2,12 @@
    Shared by Dusk Tweak, Dusk Player (Options > Formats) and, through Dusk
    Tweak's /assoc command line, the installer.
 
-   Each player has its own ProgID:
-     DuskCodecPack.Media  Dusk Player (the name Dusk has used since 0.1.10)
-     DuskCodecPack.WMP    Windows Media Player (wmplayer.exe)
-     DuskCodecPack.MP64   Media Player 6.4 (mplayer2.exe)
+   Each type has its own ProgID, DuskCodecPack.<ext> (DuskCodecPack.mkv...):
+   the type's name, and the chosen player's icon and verbs, copied from the
+   player's own media file types (WMVFile, mp3file...) so a .mkv set to
+   Windows Media Player looks and opens like a .wmv. Its "DuskPlayer" value
+   says which player it is. (0.1.33 used one ProgID per player:
+   DuskCodecPack.Media/.WMP/.MP64; those are still recognised.)
    Before a type first points at one of them, what it pointed at is kept in
    HKLM\Software\Dusk\Associations; "the program it had before" and the
    uninstaller put that back. */
@@ -31,6 +33,8 @@ enum
 typedef struct
 {
     const char *ext, *desc;
+    const char *name; /* the type's name in Explorer ("Matroska video file") */
+    int audio;        /* sound only: takes the player's sound file icon */
 } AssocType;
 
 extern const AssocType assoc_types[];

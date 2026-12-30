@@ -1,4 +1,4 @@
-Dusk Codec Pack 0.1.33 - test kit (thirty-eighth run: player per file type)
+Dusk Codec Pack 0.1.34 - test kit (thirty-ninth run: type names and icons)
 ==========================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
@@ -22,6 +22,15 @@ Steps (fresh 98 SE, then Me):
 4. Dusk Tweak, Dusk Info (a folder, and right-click a folder > Dusk
    Info), Dusk Player: About boxes; Dusk Player Help opens DPLAYER.TXT.
 5. WMP and MP6.4 with SHOW clips.
+
+Thirty-ninth run (0.1.34, Me + WMP 7, 98 SE + MP 6.4) - result
+---------------------------------------------------------------
+New: each type has its own entry with its own name; set to Windows Media
+Player or Media Player 6.4 it takes that player's file icon and verbs.
+PASS on Me and 98 SE, and uninstalling puts types back (extensions show
+again). Found: Me's Explorer preview pane previews no media type (the
+code is switched off in webvw.dll); WMP 7 and MP 6.4 size their windows
+the same way for Dusk files as for native ones.
 
 Thirty-eighth run (0.1.33, 98 SE + WMP 7.1) - result
 ----------------------------------------------------

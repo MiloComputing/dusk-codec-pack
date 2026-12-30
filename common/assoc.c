@@ -7,16 +7,28 @@
 #include "assoc.h"
 
 const AssocType assoc_types[] = {
-    {".mkv", "Matroska video"}, {".mka", "Matroska audio"}, {".webm", "WebM video"},
-    {".mp4", "MPEG-4 video"},   {".m4a", "MPEG-4 audio"},   {".m4v", "MPEG-4 video"},
-    {".mov", "QuickTime movie"}, {".flv", "Flash video"},   {".ogg", "Ogg audio"},
-    {".ogv", "Ogg video"},       {".opus", "Opus audio"},   {".flac", "FLAC audio"},
-    {".ts", "MPEG transport stream"}, {".m2ts", "Blu-ray stream"}, {".vob", "DVD video"},
-    {".3gp", "3GP video"}};
+    {".mkv", "Matroska video", "Matroska video file", 0},
+    {".mka", "Matroska audio", "Matroska audio file", 1},
+    {".webm", "WebM video", "WebM video file", 0},
+    {".mp4", "MPEG-4 video", "MPEG-4 video file", 0},
+    {".m4a", "MPEG-4 audio", "MPEG-4 audio file", 1},
+    {".m4v", "MPEG-4 video", "MPEG-4 video file", 0},
+    {".mov", "QuickTime movie", "QuickTime movie", 0},
+    {".flv", "Flash video", "Flash video file", 0},
+    {".ogg", "Ogg audio", "Ogg audio file", 1},
+    {".ogv", "Ogg video", "Ogg video file", 0},
+    {".opus", "Opus audio", "Opus audio file", 1},
+    {".flac", "FLAC audio", "FLAC audio file", 1},
+    {".ts", "MPEG transport stream", "MPEG transport stream", 0},
+    {".m2ts", "Blu-ray stream", "Blu-ray video file", 0},
+    {".vob", "DVD video", "DVD video file", 0},
+    {".3gp", "3GP video", "3GP video file", 0}};
 const unsigned assoc_ntypes = sizeof assoc_types / sizeof assoc_types[0];
 
 #define BACKUP "Software\\Dusk\\Associations"
+/* 0.1.33's one ProgID per player, still recognised and cleaned up */
 static const char *progids[ASSOC_NPLAYERS] = {NULL, "DuskCodecPack.Media", "DuskCodecPack.WMP", "DuskCodecPack.MP64"};
+static const char *keys[ASSOC_NPLAYERS] = {NULL, "dusk", "wmp", "mp64"};
 static const char *names[ASSOC_NPLAYERS] = {NULL, "Dusk Player", "Windows Media Player", "Media Player 6.4"};
 
 /* ---- registry ---- */
@@ -126,12 +138,26 @@ BOOL assoc_player_path(int player, char *out, DWORD size)
     return FALSE;
 }
 
+/* DuskCodecPack.<ext> for type i */
+static void type_progid(unsigned i, char *out, size_t size)
+{
+    _snprintf(out, size, "DuskCodecPack.%s", assoc_types[i].ext + 1);
+    out[size - 1] = 0;
+}
+
 static int player_of(const char *cls)
 {
+    char v[16];
     int p;
+    if (_strnicmp(cls, "DuskCodecPack.", 14) != 0)
+        return ASSOC_OTHER;
     for (p = 1; p < ASSOC_NPLAYERS; p++)
         if (!lstrcmpiA(cls, progids[p]))
             return p;
+    if (get_str(HKEY_CLASSES_ROOT, cls, "DuskPlayer", v, sizeof v))
+        for (p = 1; p < ASSOC_NPLAYERS; p++)
+            if (!lstrcmpiA(v, keys[p]))
+                return p;
     return ASSOC_OTHER;
 }
 
@@ -156,37 +182,133 @@ int assoc_get(unsigned i, char *name, DWORD size)
     return p;
 }
 
-/* the ProgID for a player, written fresh each time (the player may have moved) */
-static BOOL write_progid(int player)
+/* copy a key and everything under it (values of any type) */
+static void copy_tree(HKEY root, const char *from, const char *to)
 {
-    char exe[MAX_PATH], cmd[MAX_PATH + 32], icon[MAX_PATH + 8], key[96];
+    HKEY src, dst;
+    DWORD i, n, dn, type;
+    char name[256], sub[256];
+    BYTE data[1024];
+    if (RegOpenKeyExA(root, from, 0, KEY_READ, &src) != ERROR_SUCCESS)
+        return;
+    if (RegCreateKeyExA(root, to, 0, NULL, 0, KEY_WRITE, NULL, &dst, NULL) == ERROR_SUCCESS) {
+        for (i = 0;; i++) {
+            n = sizeof name;
+            dn = sizeof data;
+            if (RegEnumValueA(src, i, name, &n, NULL, &type, data, &dn) != ERROR_SUCCESS)
+                break;
+            RegSetValueExA(dst, n ? name : NULL, 0, type, data, dn);
+        }
+        RegCloseKey(dst);
+    }
+    for (i = 0; RegEnumKeyA(src, i, sub, sizeof sub) == ERROR_SUCCESS; i++) {
+        char f[512], t[512];
+        _snprintf(f, sizeof f, "%s\\%s", from, sub);
+        f[sizeof f - 1] = 0;
+        _snprintf(t, sizeof t, "%s\\%s", to, sub);
+        t[sizeof t - 1] = 0;
+        copy_tree(root, f, t);
+    }
+    RegCloseKey(src);
+}
+
+/* the ProgID the player gave one of its own media types (WMVFile, mp3file...),
+   whose icon and verbs a Dusk type copies: the audio list first for sound */
+static BOOL native_class(int player, int audio, char *cls, DWORD size)
+{
+    static const char *video[] = {".wmv", ".asf", ".mpg", ".mpeg", ".avi", NULL};
+    static const char *sound[] = {".wma", ".mp3", ".wav", ".mid", NULL};
+    const char **lists[2];
+    int l, k;
+    lists[0] = audio ? sound : video;
+    lists[1] = audio ? video : sound;
+    for (l = 0; l < 2; l++)
+        for (k = 0; lists[l][k]; k++) {
+            char verb[64], key[256], cmd[MAX_PATH + 64];
+            if (!get_str(HKEY_CLASSES_ROOT, lists[l][k], NULL, cls, size) || !cls[0] || player_of(cls))
+                continue;
+            /* the default verb, else open */
+            _snprintf(key, sizeof key, "%s\\shell", cls);
+            key[sizeof key - 1] = 0;
+            if (!get_str(HKEY_CLASSES_ROOT, key, NULL, verb, sizeof verb) || !verb[0])
+                lstrcpynA(verb, "open", sizeof verb);
+            _snprintf(key, sizeof key, "%s\\shell\\%s\\command", cls, verb);
+            key[sizeof key - 1] = 0;
+            if (get_str(HKEY_CLASSES_ROOT, key, NULL, cmd, sizeof cmd)) {
+                CharLowerA(cmd);
+                if (strstr(cmd, player == ASSOC_WMP ? "wmplayer.exe" : "mplayer2.exe"))
+                    return TRUE;
+            }
+        }
+    cls[0] = 0;
+    return FALSE;
+}
+
+/* type i's own ProgID, for a player: its name, the player's icon and verbs */
+static BOOL write_type(unsigned i, int player)
+{
+    char exe[MAX_PATH], cmd[MAX_PATH + 32], icon[MAX_PATH + 8], key[128], id[64], cls[128], from[256];
+    static const BYTE editflags[4] = {0x00, 0x00, 0x01, 0x00}; /* "safe to open", as WMP's own */
+    HKEY k;
     if (!assoc_player_path(player, exe, sizeof exe))
         return FALSE;
-    if (player == ASSOC_MP64)
-        _snprintf(cmd, sizeof cmd, "\"%s\" /Play \"%%1\"", exe);
-    else
-        _snprintf(cmd, sizeof cmd, "\"%s\" \"%%1\"", exe);
-    cmd[sizeof cmd - 1] = 0;
+    type_progid(i, id, sizeof id);
+    delete_tree(HKEY_CLASSES_ROOT, id); /* the last player's verbs go */
+    set_str(HKEY_CLASSES_ROOT, id, NULL, assoc_types[i].name);
+    set_str(HKEY_CLASSES_ROOT, id, "DuskPlayer", keys[player]);
+    if (RegOpenKeyExA(HKEY_CLASSES_ROOT, id, 0, KEY_WRITE, &k) == ERROR_SUCCESS) {
+        RegSetValueExA(k, "EditFlags", 0, REG_BINARY, editflags, sizeof editflags);
+        RegCloseKey(k);
+    }
+    if (player != ASSOC_DUSK && native_class(player, assoc_types[i].audio, cls, sizeof cls)) {
+        /* the player's own: same icon, same Play/Open (with its switches) */
+        _snprintf(from, sizeof from, "%s\\shell", cls);
+        from[sizeof from - 1] = 0;
+        _snprintf(key, sizeof key, "%s\\shell", id);
+        key[sizeof key - 1] = 0;
+        copy_tree(HKEY_CLASSES_ROOT, from, key);
+        _snprintf(from, sizeof from, "%s\\DefaultIcon", cls);
+        from[sizeof from - 1] = 0;
+        if (get_str(HKEY_CLASSES_ROOT, from, NULL, icon, sizeof icon) && icon[0]) {
+            _snprintf(key, sizeof key, "%s\\DefaultIcon", id);
+            key[sizeof key - 1] = 0;
+            set_str(HKEY_CLASSES_ROOT, key, NULL, icon);
+            return TRUE;
+        }
+    } else {
+        /* Dusk Player, or a player with none of its own types: Play and Open */
+        if (player == ASSOC_MP64)
+            _snprintf(cmd, sizeof cmd, "\"%s\" /Play \"%%L\"", exe);
+        else
+            _snprintf(cmd, sizeof cmd, "\"%s\" \"%%L\"", exe);
+        cmd[sizeof cmd - 1] = 0;
+        _snprintf(key, sizeof key, "%s\\shell", id);
+        set_str(HKEY_CLASSES_ROOT, key, NULL, "play");
+        _snprintf(key, sizeof key, "%s\\shell\\play", id);
+        set_str(HKEY_CLASSES_ROOT, key, NULL, "&Play");
+        _snprintf(key, sizeof key, "%s\\shell\\play\\command", id);
+        set_str(HKEY_CLASSES_ROOT, key, NULL, cmd);
+        _snprintf(key, sizeof key, "%s\\shell\\open", id);
+        set_str(HKEY_CLASSES_ROOT, key, NULL, "&Open");
+        _snprintf(key, sizeof key, "%s\\shell\\open\\command", id);
+        set_str(HKEY_CLASSES_ROOT, key, NULL, cmd);
+    }
     _snprintf(icon, sizeof icon, "%s,0", exe);
     icon[sizeof icon - 1] = 0;
-    set_str(HKEY_CLASSES_ROOT, progids[player], NULL,
-            player == ASSOC_DUSK ? "Dusk Codec Pack media file" : "Media file (Dusk Codec Pack)");
-    _snprintf(key, sizeof key, "%s\\DefaultIcon", progids[player]);
+    _snprintf(key, sizeof key, "%s\\DefaultIcon", id);
     set_str(HKEY_CLASSES_ROOT, key, NULL, icon);
-    _snprintf(key, sizeof key, "%s\\shell\\open\\command", progids[player]);
-    set_str(HKEY_CLASSES_ROOT, key, NULL, cmd);
     return TRUE;
 }
 
 BOOL assoc_set(unsigned i, int player)
 {
-    static BOOL written[ASSOC_NPLAYERS];
     const char *ext;
-    char cls[128], prev[128];
+    char cls[128], prev[128], id[64];
     int now;
     if (i >= assoc_ntypes || player == ASSOC_KEEP)
         return TRUE;
     ext = assoc_types[i].ext;
+    type_progid(i, id, sizeof id);
     get_str(HKEY_CLASSES_ROOT, ext, NULL, cls, sizeof cls);
     now = player_of(cls);
     if (player == ASSOC_RESTORE) {
@@ -196,23 +318,28 @@ BOOL assoc_set(unsigned i, int player)
             set_str(HKEY_CLASSES_ROOT, ext, NULL, prev);
         else {
             HKEY k;
-            if (RegOpenKeyExA(HKEY_CLASSES_ROOT, ext, 0, KEY_WRITE, &k) == ERROR_SUCCESS) {
+            DWORD subkeys = 1, values = 1;
+            if (RegOpenKeyExA(HKEY_CLASSES_ROOT, ext, 0, KEY_READ | KEY_WRITE, &k) == ERROR_SUCCESS) {
                 RegDeleteValueA(k, NULL);
+                RegQueryInfoKeyA(k, NULL, NULL, NULL, &subkeys, NULL, NULL, &values, NULL, NULL, NULL, NULL);
                 RegCloseKey(k);
             }
+            /* nothing had it before: the extension goes too, so Explorer
+               shows "MKV File" and the extension again, as before Dusk */
+            if (subkeys == 0 && values == 0)
+                RegDeleteKeyA(HKEY_CLASSES_ROOT, ext);
         }
+        delete_tree(HKEY_CLASSES_ROOT, id);
         return TRUE;
     }
     if (player <= 0 || player >= ASSOC_NPLAYERS)
         return FALSE;
-    if (!written[player] && !write_progid(player))
+    if (!write_type(i, player))
         return FALSE;
-    written[player] = TRUE;
     /* what the type pointed at before Dusk, kept the first time only */
     if (!now && cls[0])
         set_str(HKEY_LOCAL_MACHINE, BACKUP, ext, cls);
-    if (now != player)
-        set_str(HKEY_CLASSES_ROOT, ext, NULL, progids[player]);
+    set_str(HKEY_CLASSES_ROOT, ext, NULL, id);
     return TRUE;
 }
 
@@ -225,8 +352,12 @@ void assoc_restore_all(void)
 {
     unsigned i;
     int p;
-    for (i = 0; i < assoc_ntypes; i++)
+    char id[64];
+    for (i = 0; i < assoc_ntypes; i++) {
         assoc_set(i, ASSOC_RESTORE);
+        type_progid(i, id, sizeof id);
+        delete_tree(HKEY_CLASSES_ROOT, id);
+    }
     for (p = 1; p < ASSOC_NPLAYERS; p++)
         delete_tree(HKEY_CLASSES_ROOT, progids[p]);
     delete_tree(HKEY_LOCAL_MACHINE, BACKUP);
