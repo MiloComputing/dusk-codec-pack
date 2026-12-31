@@ -432,7 +432,7 @@ def main_v2(dusk, milo, shot):
     img = lambda *p: os.path.join(dusk, 'images', *p)
     dusk_wordmark(img('wordmark.png'))
     dusk_hero(img('hero.png'), shot)
-    dusk_action(img('status.png'), 'In testing', 'release: late January 2027')
+    dusk_action(img('status.png'), 'Download 1.0', 'Windows 98 SE and Me')
     for s in (16, 24, 32, 48, 64, 128):
         logo(s).save(img('sun%d.png' % s))
     btn = lambda n: os.path.join(dusk, 'buttons', n)

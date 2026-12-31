@@ -14,8 +14,10 @@ K-Lite Codec Pack, built from open source parts:
 | Dusk Player | own Win32 code; MPC-HC's menus, command IDs, keys and toolbar buttons (`tools/mpc_toolbar.py` converts `buttons16.svg`); chapters, A-B repeat, Save Image, audio delay, colour controls, DVD (0.1.35) | 0.3 |
 | Dusk Info | MediaInfoLib 26.12 (BSD) with a Win32 window | first version |
 
-None of it has run on real Windows 98/Me yet. Test on a Me machine or VM
-before release.
+Version 1.0.0 (December 31, 2026). Tested in Windows Me and Windows 98 SE
+virtual machines (QEMU, Pentium III, DirectX 9.0c); not yet on real
+hardware. Release files: the installer, a zip, and
+`tools/make_release_sources.sh`'s archive of the third-party sources as built.
 
 ## How it works on Windows 9x
 
