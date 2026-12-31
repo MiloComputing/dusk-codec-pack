@@ -13,11 +13,61 @@ Opening files
 - Drop files on the window. Several files, or a folder, become the
   playlist.
 - A .m3u or .pls playlist opens as the playlist.
-- Page Down / Page Up: the next or previous file in the playlist, or in
-  the folder when there is no playlist.
+- Page Down / Page Up: the next or previous chapter if the file has
+  chapters, else the next or previous file in the playlist, or in the
+  folder when there is no playlist.
 - Dusk Player opens a file where you stopped it last time (the last 20
   files). Files played to the end, or stopped in their first or last
   5 seconds, start from the beginning. Options > Player turns this off.
+
+Chapters
+--------
+
+Matroska and MP4 files with chapters show them as marks on the seek bar
+and in Navigate > Chapters, with their names and start times. Page Down
+goes to the next chapter. Page Up goes back to the start of the chapter
+playing, or to the one before if it began less than 3 seconds ago.
+
+A-B repeat
+----------
+
+[ sets point A and ] sets point B where the picture is; the part between
+them repeats, shown on the seek bar. Play > A-B Repeat turns it off.
+
+Saving a picture
+----------------
+
+File > Save Image (Alt+I) saves the picture on screen as JPEG, PNG or BMP,
+at the shape it is shown (the display aspect ratio), with the colour
+controls applied and without subtitles. F5 saves it straight away, with
+the same type, into the folder used last (My Pictures at first), named
+like MPC-HC's: film_snapshot_00.12.34.jpg.
+
+Audio delay and colour
+----------------------
+
+Num + and Num - make the sound 10 ms later or earlier, for this session
+only. This works when Dusk Audio Decoder decodes the sound (nearly every
+file; not plain WAV). View > Color Controls sets brightness, contrast,
+hue and saturation; they are kept for the next time, and Reset puts them
+back.
+
+DVDs
+----
+
+File > Open DVD (Ctrl+D) opens a DVD drive, or a folder that holds a
+VIDEO_TS folder (opening the drive or the folder from Explorer or the
+command line works too). The DVD's menus come up; choose with the arrow
+keys and Enter (Ctrl+Shift+arrows also work, as in MPC-HC). The mouse
+does not pick menu buttons: Windows' DVD Navigator finds buttons through
+the video renderer, and with Dusk Player's renderer it would also ask for
+Macrovision, which a GDI renderer can't provide.
+Navigate > Title Menu (Alt+T), Root Menu (Alt+R) and the Subtitle, Audio,
+Angle and Chapter menus open the DVD's own menus. Navigate > Chapters
+lists the chapters of the title playing; Page Up / Page Down move by
+chapter. Play > Audio Track and Subtitle Track list the DVD's languages.
+Speed changes and frame stepping are not available for DVDs. DVDs that
+are copy-protected (CSS) do not play: Dusk does not unlock them.
 
 Playlist
 --------
@@ -60,7 +110,14 @@ Keys
   Ctrl+R          Normal speed
   Up / Down       Volume
   Ctrl+M          Mute
-  Page Up / Down  Previous / next file
+  Page Up / Down  Previous / next chapter, or file
+  [ / ]           A-B repeat: set point A / point B
+  Num + / Num -   Audio 10 ms later / earlier
+  Alt+I           Save Image
+  F5              Save Image straight to the folder
+  Ctrl+D          Open a DVD
+  Alt+T / Alt+R   DVD title menu / root menu
+  Arrows, Enter   Choose in a DVD menu
   A               Next audio track
   S / Shift+S     Next / previous subtitle track
   W               Subtitles off and on

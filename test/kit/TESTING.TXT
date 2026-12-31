@@ -1,9 +1,43 @@
-Dusk Codec Pack 0.1.34 - test kit (thirty-ninth run: type names and icons)
-==========================================================================
+Dusk Codec Pack 0.1.35 - test kit (fortieth run: Dusk Player features)
+======================================================================
 
 Dusk Codec Pack is LAV Filters + FFmpeg 9.1 rebuilt for Windows 98/Me with
 the w9xcompat layer from Darkside. Do not push, release or publish
 anything. Keep "Turn off monitor" at Never and Automatic Updates off.
+
+Fortieth run (0.1.35, Me + DirectX 9.0c, QEMU) - result
+-------------------------------------------------------
+New in Dusk Player: chapters (seek bar marks, Navigate > Chapters, Page
+Up/Down by chapter), A-B repeat ([ ]), Save Image (Alt+I dialog, F5 to
+My Pictures; JPEG/PNG/BMP), audio delay (Num +/-, via Dusk Audio, the
+user's own saved delay put back in the registry), colour controls (View >
+Color Controls, kept in the registry), DVD (Ctrl+D, a drive or a folder
+with VIDEO_TS; Windows' DVD Navigator).
+Test media made on the build machine: CHAP.MKV (60 s H.264/AAC, four
+named chapters, one with "&"); a DVD (dvdauthor) with a two-button menu,
+one 30 s title with chapters at 0/10/20 s, English + French AC-3 and an
+English subpicture stream, as a folder on D: and as an ISO in the CD drive.
+PASS: chapter marks and menu (names, times, current one checked); Page
+Down/Up by chapter; A-B repeat loops and shows on the seek bar; audio
+delay status +30/+20 ms; brightness and saturation applied while paused;
+F5 JPEG shown by Me's own thumbnail view; PNG saved from the dialog;
+Ctrl+D starts at the DVD drive; DVD menu, arrow keys and Enter; title
+status (title, chapter, time); audio and subtitle language lists; the
+title played from its start through to the menu again; window title
+"DUSKDVD (E:)".
+Found and fixed: the graph stalled after a menu button (the navigator's
+messages to a hidden window on the graph worker went unanswered: the
+worker now pumps messages); DVD graphs use the system clock; DVD commands
+go without DVD_CMD_FLAG_Flush.
+Not supported: menu buttons by mouse. The navigator maps mouse points
+through the renderer's IBasicVideo; with IBasicVideo on Dusk's renderer
+it also demands Macrovision (DVD error 6), which a GDI renderer cannot
+honour, and Dusk does not pretend to. Clicks say to use the keyboard.
+OPEN: after a jump into the middle of the title (the menu's Chapter 3
+button) the picture froze at the first frame or two while the navigator's
+time and sound ran on to the end of the title. Starting the title from
+its beginning played normally. Not found on this VM (it decodes 720x480
+MPEG-2 at about 0.4x); needs a real computer.
 
 Thirty-seventh run (0.1.32)
 ---------------------------

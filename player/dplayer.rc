@@ -22,11 +22,15 @@ BEGIN
     BEGIN
         MENUITEM "&Quick Open File...\tCtrl+Q",   ID_FILE_OPENQUICK
         MENUITEM "&Open File...\tCtrl+O",         ID_FILE_OPENMEDIA
+        MENUITEM "Open &DVD...\tCtrl+D",          ID_FILE_OPENDVDBD
         POPUP "Recent &Files"
         BEGIN
             MENUITEM "(none)",                    ID_RECENT_FILES, GRAYED
         END
         MENUITEM "&Close\tCtrl+C",                ID_FILE_CLOSE_AND_RESTORE
+        MENUITEM SEPARATOR
+        MENUITEM "Save &Image...\tAlt+I",         ID_FILE_SAVE_IMAGE
+        MENUITEM "Save Image (&Auto)\tF5",        ID_FILE_SAVE_IMAGE_AUTO
         MENUITEM SEPARATOR
         MENUITEM "Load &Subtitle...\tCtrl+L",     ID_FILE_LOAD_SUBTITLE
         MENUITEM SEPARATOR
@@ -58,6 +62,19 @@ BEGIN
             MENUITEM "&4:3",                      ID_ASPECTRATIO_4_3
             MENUITEM "&16:9",                     ID_ASPECTRATIO_16_9
         END
+        POPUP "Co&lor Controls"
+        BEGIN
+            MENUITEM "&Brightness +",             ID_COLOR_BRIGHTNESS_INC
+            MENUITEM "B&rightness -",             ID_COLOR_BRIGHTNESS_DEC
+            MENUITEM "&Contrast +",               ID_COLOR_CONTRAST_INC
+            MENUITEM "C&ontrast -",               ID_COLOR_CONTRAST_DEC
+            MENUITEM "&Hue +",                    ID_COLOR_HUE_INC
+            MENUITEM "H&ue -",                    ID_COLOR_HUE_DEC
+            MENUITEM "&Saturation +",             ID_COLOR_SATURATION_INC
+            MENUITEM "S&aturation -",             ID_COLOR_SATURATION_DEC
+            MENUITEM SEPARATOR
+            MENUITEM "R&eset",                    ID_COLOR_RESET
+        END
         MENUITEM SEPARATOR
         POPUP "On &Top"
         BEGIN
@@ -73,10 +90,16 @@ BEGIN
         MENUITEM "&Stop\t.",                      ID_PLAY_STOP
         MENUITEM "Fra&me Step\tCtrl+Right",       ID_PLAY_FRAMESTEP
         MENUITEM "&Repeat File",                  ID_PLAY_REPEAT_ONEFILE
+        MENUITEM "Set Repeat Point &A\t[",        ID_PLAY_REPEAT_AB_MARK_A
+        MENUITEM "Set Repeat Point &B\t]",        ID_PLAY_REPEAT_AB_MARK_B
+        MENUITEM "A-B Re&peat",                   ID_PLAY_REPEAT_AB
         MENUITEM SEPARATOR
         MENUITEM "&Decrease Rate\tCtrl+Down",     ID_PLAY_DECRATE
         MENUITEM "&Increase Rate\tCtrl+Up",       ID_PLAY_INCRATE
         MENUITEM "R&eset Rate\tCtrl+R",           ID_PLAY_RESETRATE
+        MENUITEM SEPARATOR
+        MENUITEM "Audio Dela&y +10 ms\tNum +",    ID_PLAY_INCAUDDELAY
+        MENUITEM "Audio De&lay -10 ms\tNum -",    ID_PLAY_DECAUDDELAY
         MENUITEM SEPARATOR
         POPUP "&Filters"
         BEGIN
@@ -103,6 +126,17 @@ BEGIN
         MENUITEM "&Previous\tPage Up",            ID_NAVIGATE_SKIPBACK
         MENUITEM "&Next\tPage Down",              ID_NAVIGATE_SKIPFORWARD
         MENUITEM "&Go To...\tCtrl+G",             ID_NAVIGATE_GOTO
+        POPUP "&Chapters"
+        BEGIN
+            MENUITEM "(none)",                    ID_CHAPTERS, GRAYED
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "&Title Menu\tAlt+T",            ID_NAVIGATE_TITLEMENU
+        MENUITEM "&Root Menu\tAlt+R",             ID_NAVIGATE_ROOTMENU
+        MENUITEM "&Subtitle Menu",                ID_NAVIGATE_SUBPICTUREMENU
+        MENUITEM "&Audio Menu",                   ID_NAVIGATE_AUDIOMENU
+        MENUITEM "An&gle Menu",                   ID_NAVIGATE_ANGLEMENU
+        MENUITEM "Chapter &Menu",                 ID_NAVIGATE_CHAPTERMENU
     END
     POPUP "F&avorites"
     BEGIN
@@ -155,6 +189,19 @@ BEGIN
     "L",            ID_FILE_LOAD_SUBTITLE,      VIRTKEY, CONTROL
     VK_F1,          ID_SUB_DELAY_DOWN,          VIRTKEY
     VK_F2,          ID_SUB_DELAY_UP,            VIRTKEY
+    "D",            ID_FILE_OPENDVDBD,          VIRTKEY, CONTROL
+    "I",            ID_FILE_SAVE_IMAGE,         VIRTKEY, ALT
+    VK_F5,          ID_FILE_SAVE_IMAGE_AUTO,    VIRTKEY
+    VK_OEM_4,       ID_PLAY_REPEAT_AB_MARK_A,   VIRTKEY
+    VK_OEM_6,       ID_PLAY_REPEAT_AB_MARK_B,   VIRTKEY
+    VK_ADD,         ID_PLAY_INCAUDDELAY,        VIRTKEY
+    VK_SUBTRACT,    ID_PLAY_DECAUDDELAY,        VIRTKEY
+    "T",            ID_NAVIGATE_TITLEMENU,      VIRTKEY, ALT
+    "R",            ID_NAVIGATE_ROOTMENU,       VIRTKEY, ALT
+    VK_LEFT,        ID_NAVIGATE_MENU_LEFT,      VIRTKEY, CONTROL, SHIFT
+    VK_RIGHT,       ID_NAVIGATE_MENU_RIGHT,     VIRTKEY, CONTROL, SHIFT
+    VK_UP,          ID_NAVIGATE_MENU_UP,        VIRTKEY, CONTROL, SHIFT
+    VK_DOWN,        ID_NAVIGATE_MENU_DOWN,      VIRTKEY, CONTROL, SHIFT
 END
 
 IDD_GOTO DIALOGEX 0, 0, 186, 60

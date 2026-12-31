@@ -46,9 +46,19 @@ class CDuskRenderer : public CBaseVideoRenderer
     // subtitles drawn over the picture (NULL: none); delay in 100 ns, a
     // positive delay shows them later
     void SetSubtitles(CSubTrack *track, LONGLONG delay);
+    // Colour controls, as MPC-HC's: brightness, contrast and saturation
+    // -100..100, hue -180..180 degrees; all 0 leaves the picture alone.
+    void SetColor(int brightness, int contrast, int hue, int saturation);
+
+    // The picture on screen (colour controls applied, no subtitles) as a
+    // top-down 24-bit RGB image of the visible area, scaled to the display
+    // aspect ratio. Free *rgb with HeapFree(GetProcessHeap()). FALSE: none.
+    BOOL GrabFrame(BYTE **rgb, int *w, int *h);
 
   private:
     void Draw(HDC hdc);
+    void Adjust();         // m_frame through the colour controls into m_adj
+    const BYTE *Picture(); // what to draw: m_adj when the controls are in use
     void DestRect(const RECT &client, RECT *out);
 
     HWND m_video, m_notify;
@@ -72,4 +82,12 @@ class CDuskRenderer : public CBaseVideoRenderer
     HDC m_memDC; // the picture is put together here when there are subtitles
     HBITMAP m_memBmp, m_memOld;
     int m_memW, m_memH;
+    // colour controls
+    int m_bri, m_con, m_hue, m_sat;
+    BOOL m_adjOn;          // any control away from 0
+    BOOL m_matOn;          // hue or saturation in use: the matrix step too
+    BYTE m_lut[256];       // brightness and contrast, per channel
+    int m_mat[9];          // hue and saturation, 16.16, keeps luma
+    BYTE *m_adj;           // m_frame adjusted
+    DWORD m_adjSize;
 };

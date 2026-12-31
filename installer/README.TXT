@@ -57,7 +57,7 @@ Dusk Player
 Dusk Player (Start menu) plays files through Dusk's filters. Its menus,
 keys and toolbar buttons come from Media Player Classic - Home Cinema:
 Space play/pause, Left/Right seek 5 s, Ctrl+Up/Down speed, Up/Down
-volume, Alt+Enter full screen, Page Up/Down previous/next file, Ctrl+G go
+volume, Alt+Enter full screen, Page Up/Down previous/next chapter or file, Ctrl+G go
 to a time, A next audio track, S next subtitle track, Ctrl+7 playlist,
 O options, Shift+F10 Dusk Info. Right-click the picture for the main
 commands. Help > Dusk Player Help (DPLAYER.TXT) lists everything.
@@ -68,6 +68,13 @@ commands. Help > Dusk Player Help (DPLAYER.TXT) lists everything.
   files.
 - Subtitles: SRT and ASS/SSA files next to the video, and subtitle tracks
   inside Matroska and MP4 files, with their fonts, colours and placement.
+- Chapters of Matroska and MP4 files: marks on the seek bar, Navigate >
+  Chapters, Page Up/Down.
+- A-B repeat ([ and ]), audio delay (Num + / Num -), colour controls
+  (View > Color Controls), Save Image (Alt+I, or F5 straight to My
+  Pictures) as JPEG, PNG or BMP.
+- DVDs (File > Open DVD, Ctrl+D): menus by keyboard, chapters, audio and
+  subtitle languages.
 - Options (O): one player for every file, file types, keys, volume,
   zoom, sound device.
 - It draws the picture with GDI, never DirectDraw.
@@ -90,6 +97,11 @@ Known limits
   Subtitle Track (or press S).
 - ASS subtitles: animations, karaoke, rotation and drawings are not shown;
   bold and italic apply to a whole line.
+- DVDs: menu buttons are chosen with the keyboard, not the mouse.
+  Copy-protected (CSS) discs do not play. Jumping into the middle of a
+  title (a menu's chapter button, a chapter, seeking) has frozen the
+  picture in testing on a slow emulator; please report how it behaves on
+  a real computer.
 - Windows Media Player 7 opens one copy at a time; a file opened a few
   seconds after closing the last one can be lost. This happens without
   Dusk too.

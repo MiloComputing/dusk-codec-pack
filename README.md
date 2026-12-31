@@ -11,7 +11,7 @@ K-Lite Codec Pack, built from open source parts:
 | Dusk Audio (`LAVAudio.ax`) | LAV Filters | builds, imports check clean |
 | Installer | ANSI NSIS | builds |
 | Dusk Tweak (codec settings tool) | new, own code | first version |
-| Dusk Player | own Win32 code; MPC-HC's menus, command IDs, keys and toolbar buttons (`tools/mpc_toolbar.py` converts `buttons16.svg`) | 0.3 |
+| Dusk Player | own Win32 code; MPC-HC's menus, command IDs, keys and toolbar buttons (`tools/mpc_toolbar.py` converts `buttons16.svg`); chapters, A-B repeat, Save Image, audio delay, colour controls, DVD (0.1.35) | 0.3 |
 | Dusk Info | MediaInfoLib 26.12 (BSD) with a Win32 window | first version |
 
 None of it has run on real Windows 98/Me yet. Test on a Me machine or VM

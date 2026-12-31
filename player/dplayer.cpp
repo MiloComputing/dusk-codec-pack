@@ -22,6 +22,10 @@
 #include "resource.h"
 #include "dusk_version.h"
 #include "assoc.h"
+#include "imgsave.h"
+#include <dvdevcod.h>
+#include <initguid.h> // defines IID_ILAVAudioSettings here
+#include "LAVAudioSettings.h"
 
 #define APPNAME "Dusk Player"
 #define REGKEY "Software\\Dusk\\Player"
@@ -119,6 +123,39 @@ static BOOL g_starting;   // Play pressed, the clock has not moved yet
 static LONGLONG g_startPos;
 static DWORD g_startTick;
 
+// chapters: the splitter's (IAMExtendedSeeking), or the DVD title's
+struct Chapter
+{
+    LONGLONG t;
+    std::string name;
+};
+static std::vector<Chapter> g_chapters;
+static HMENU g_chapMenu;
+static LONGLONG g_abA = -1, g_abB = -1; // A-B repeat points, -1 not set
+static int g_audioDelay;                // ms, on top of Dusk Audio's own setting
+static int g_color[4];                  // brightness, contrast, hue, saturation
+static std::string g_snapDir;           // Save Image: last folder
+static int g_snapType = IMG_JPG;
+// DVD (DirectShow's DVD Navigator)
+static BOOL g_dvd;
+static IBaseFilter *g_dvdNav;
+static IDvdControl2 *g_dvdCtl;
+static IDvdInfo2 *g_dvdInfo;
+static DVD_DOMAIN g_dvdDomain = DVD_DOMAIN_Stop; // read by the worker, under g_qlock
+static ULONG g_dvdTitle, g_dvdChapter;
+static LONGLONG g_dvdTitleLen;
+static BOOL dvd_in_menu();
+static void dvd_cmd(int cmd, long a = 0, long b = 0, LONGLONG t = 0);
+static ULONG g_chapTitle;               // the DVD title g_chapters is for
+static void osd(const std::string &text);
+static void load_chapters();
+static void apply_audio_delay(BOOL announce);
+static void update_ui_dvd(LONGLONG cur, OAFilterState s);
+static BOOL dvd_folder(std::string p, std::string *vts);
+static BOOL open_dvd(const std::string &path);
+enum { D_MENU, D_SELECT, D_ACTIVATE, D_BACK, D_RESUME, D_SELECT_AT /* unused */, D_ACTIVATE_AT, D_CHAPTER, D_NEXTCH, D_PREVCH,
+       D_TIME, D_AUDIO, D_SUB, D_SUBSTATE };
+
 // ---- small helpers ----
 static void msgbox(const char *text, UINT icon = MB_ICONEXCLAMATION)
 {
@@ -214,6 +251,19 @@ static void load_settings()
             g_audioRenderer = v;
     }
     g_showPlaylist = reg_dword(k, "ShowPlaylist", 0);
+    {
+        static const char *cn[] = {"Brightness", "Contrast", "Hue", "Saturation"};
+        for (int i = 0; i < 4; i++)
+        {
+            int v = (int)reg_dword(k, cn[i], 0), lim = i == 2 ? 180 : 100;
+            g_color[i] = v < -lim || v > lim ? 0 : v;
+        }
+        char v[MAX_PATH];
+        DWORD size = sizeof v, type = 0;
+        if (RegQueryValueExA(k, "SnapshotFolder", NULL, &type, (BYTE *)v, &size) == ERROR_SUCCESS && type == REG_SZ)
+            g_snapDir = v;
+        g_snapType = (int)reg_dword(k, "SnapshotType", IMG_JPG) % 3;
+    }
     // "Pos<n>" = "<ms>|<path>", "Fav<n>" = "<ms>\t<name>\t<path>"
     for (int i = 0; i < 20; i++)
     {
@@ -283,6 +333,16 @@ static void save_settings()
     v = (DWORD)g_optPage; RegSetValueExA(k, "OptionsPage", 0, REG_DWORD, (BYTE *)&v, sizeof v);
     RegSetValueExA(k, "AudioRenderer", 0, REG_SZ, (const BYTE *)g_audioRenderer.c_str(), (DWORD)g_audioRenderer.size() + 1);
     v = g_showPlaylist; RegSetValueExA(k, "ShowPlaylist", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    {
+        static const char *cn[] = {"Brightness", "Contrast", "Hue", "Saturation"};
+        for (int i = 0; i < 4; i++)
+        {
+            v = (DWORD)g_color[i];
+            RegSetValueExA(k, cn[i], 0, REG_DWORD, (BYTE *)&v, sizeof v);
+        }
+        RegSetValueExA(k, "SnapshotFolder", 0, REG_SZ, (const BYTE *)g_snapDir.c_str(), (DWORD)g_snapDir.size() + 1);
+        v = (DWORD)g_snapType; RegSetValueExA(k, "SnapshotType", 0, REG_DWORD, (BYTE *)&v, sizeof v);
+    }
     for (int i = 0; i < 20; i++)
     {
         char name[16], val[MAX_PATH + 32];
@@ -390,6 +450,15 @@ static IAMStreamSelect *stream_select()
     return ss;
 }
 
+// a DVD stream's language, as Windows names it
+static std::string lang_name(LCID lc)
+{
+    char n[64] = "";
+    if (!lc || !GetLocaleInfoA(lc, LOCALE_SENGLANGUAGE, n, sizeof n) || !n[0])
+        return "Unknown";
+    return n;
+}
+
 struct AudioItem
 {
     long index;
@@ -400,6 +469,33 @@ struct AudioItem
 static std::vector<AudioItem> audio_tracks()
 {
     std::vector<AudioItem> out;
+    if (g_dvdInfo)
+    {
+        ULONG n = 0, cur = 0;
+        if (SUCCEEDED(g_dvdInfo->GetCurrentAudio(&n, &cur)))
+            for (ULONG i = 0; i < n && i < 8; i++)
+            {
+                BOOL en = FALSE;
+                if (FAILED(g_dvdInfo->IsAudioStreamEnabled(i, &en)) || !en)
+                    continue;
+                LCID lc = 0;
+                g_dvdInfo->GetAudioLanguage(i, &lc);
+                DVD_AudioAttributes at;
+                ZeroMemory(&at, sizeof at);
+                std::string fmt;
+                if (SUCCEEDED(g_dvdInfo->GetAudioAttributes(i, &at)))
+                {
+                    static const char *names[] = {"AC3", "MPEG-1", "MPEG-2", "LPCM", "DTS", "SDDS"};
+                    char f[48];
+                    _snprintf(f, sizeof f, " (%s, %d ch)", (unsigned)at.AudioFormat < 6 ? names[at.AudioFormat] : "audio",
+                              (int)at.bNumberOfChannels);
+                    f[sizeof f - 1] = 0;
+                    fmt = f;
+                }
+                out.push_back({(long)i, lang_name(lc) + fmt, i == cur});
+            }
+        return out;
+    }
     IAMStreamSelect *ss = stream_select();
     if (!ss)
         return out;
@@ -444,6 +540,12 @@ static void build_audio_menu()
 static void select_audio(size_t n)
 {
     std::vector<AudioItem> t = audio_tracks();
+    if (g_dvd)
+    {
+        if (n < t.size())
+            dvd_cmd(D_AUDIO, t[n].index);
+        return;
+    }
     IAMStreamSelect *ss = stream_select();
     if (ss && n < t.size())
         ss->Enable(t[n].index, AMSTREAMSELECTENABLE_ENABLE);
@@ -551,6 +653,17 @@ static void update_checks()
     CheckMenuItem(g_menu, ID_VIEW_ZOOM_100, g_zoomSel == 100 ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_VIEW_ZOOM_200, g_zoomSel == 200 ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(g_menu, ID_VIEW_ZOOM_AUTOFIT, g_zoomSel == 0 ? MF_CHECKED : MF_UNCHECKED);
+    CheckMenuItem(g_menu, ID_PLAY_REPEAT_AB, g_abA >= 0 && g_abB > g_abA ? MF_CHECKED : MF_UNCHECKED);
+    static const UINT dvdOnly[] = {ID_NAVIGATE_TITLEMENU, ID_NAVIGATE_ROOTMENU, ID_NAVIGATE_SUBPICTUREMENU,
+                                   ID_NAVIGATE_AUDIOMENU, ID_NAVIGATE_ANGLEMENU, ID_NAVIGATE_CHAPTERMENU};
+    for (size_t i = 0; i < sizeof dvdOnly / sizeof dvdOnly[0]; i++)
+        EnableMenuItem(g_menu, dvdOnly[i], g_dvd ? MF_ENABLED : MF_GRAYED);
+    UINT pic = g_renderer ? MF_ENABLED : MF_GRAYED, ab = g_control && !g_dvd ? MF_ENABLED : MF_GRAYED;
+    EnableMenuItem(g_menu, ID_FILE_SAVE_IMAGE, pic);
+    EnableMenuItem(g_menu, ID_FILE_SAVE_IMAGE_AUTO, pic);
+    EnableMenuItem(g_menu, ID_PLAY_REPEAT_AB_MARK_A, ab);
+    EnableMenuItem(g_menu, ID_PLAY_REPEAT_AB_MARK_B, ab);
+    EnableMenuItem(g_menu, ID_PLAY_REPEAT_AB, ab);
 }
 
 // ---- layout ----
@@ -643,6 +756,28 @@ static void seek_paint(HWND hwnd, HDC hdc)
     RECT f = ch;
     deflate(f, -1, -1, -1, -1);
     draw3d(dc, f, shadow, light);
+    if (enabled && g_duration > 0)
+    {
+        int w = ch.right - ch.left;
+        if (g_abA >= 0)
+        {
+            // the part that repeats, in the selection colour (just A: a line)
+            RECT ab = ch;
+            ab.left = ch.left + (int)(g_abA * w / g_duration);
+            ab.right = g_abB > g_abA ? ch.left + (int)(g_abB * w / g_duration) : ab.left + 2;
+            if (ab.right > ch.right)
+                ab.right = ch.right;
+            fill_rect(dc, ab, GetSysColor(COLOR_HIGHLIGHT));
+        }
+        // chapters: a mark at each start, as in MPC-HC
+        for (size_t i = 0; i < g_chapters.size(); i++)
+            if (g_chapters[i].t > 0 && g_chapters[i].t < g_duration)
+            {
+                int x = ch.left + (int)(g_chapters[i].t * w / g_duration);
+                RECT m = {x, ch.top, x + 1, ch.bottom};
+                fill_rect(dc, m, shadow);
+            }
+    }
     // thumb
     RECT r = seek_thumb(hwnd), ri = r;
     deflate(ri, 3, enabled ? 5 : 4, 3, enabled ? 5 : 4); // GetInnerThumbRect
@@ -1065,7 +1200,37 @@ static void set_fullscreen(BOOL on)
 static void set_title()
 {
     std::string t = APPNAME;
-    if (!g_file.empty())
+    if (g_dvd && !g_file.empty())
+    {
+        // a DVD: its volume label, as Windows shows the drive ("DUSKDVD (E:)"),
+        // or the folder's name
+        std::string p = g_file;
+        while (p.size() > 3 && p[p.size() - 1] == '\\')
+            p.erase(p.size() - 1);
+        char label[64] = "";
+        std::string name;
+        if (p.size() <= 3)
+        {
+            std::string root = p.substr(0, 2) + "\\";
+            UINT oldMode = SetErrorMode(SEM_FAILCRITICALERRORS);
+            GetVolumeInformationA(root.c_str(), label, sizeof label, NULL, NULL, NULL, NULL, 0);
+            SetErrorMode(oldMode);
+            name = std::string(label[0] ? label : "DVD") + " (" + p.substr(0, 2) + ")";
+        }
+        else
+        {
+            const char *base = strrchr(p.c_str(), '\\');
+            name = base ? base + 1 : p;
+            if (!lstrcmpiA(name.c_str(), "VIDEO_TS") && base)
+            {
+                std::string up = p.substr(0, base - p.c_str());
+                const char *b2 = strrchr(up.c_str(), '\\');
+                name = up.size() <= 2 ? up : b2 ? b2 + 1 : up;
+            }
+        }
+        t = name + " - " + APPNAME;
+    }
+    else if (!g_file.empty())
     {
         const char *base = strrchr(g_file.c_str(), '\\');
         t = std::string(base ? base + 1 : g_file.c_str()) + " - " + APPNAME;
@@ -1097,12 +1262,15 @@ static void apply_volume()
 // the worker is busy.
 #define WM_DUSK_RATEDONE (WM_APP + 7)  // wParam = HRESULT, lParam = rate * 1000
 #define WM_DUSK_GRAPHIDLE (WM_APP + 8) // the worker has done everything queued
-enum GraphOp { G_RUN, G_PAUSE, G_SEEK, G_RATE, G_STEP, G_CLOSE, G_QUIT };
+#define WM_DUSK_DVDFAIL (WM_APP + 9)   // wParam = D_ command, lParam = its HRESULT
+enum GraphOp { G_RUN, G_PAUSE, G_SEEK, G_RATE, G_STEP, G_CLOSE, G_QUIT, G_DVD };
 struct GraphCmd
 {
     GraphOp op;
     LONGLONG t;
     double rate;
+    int cmd;     // G_DVD: D_...
+    long a, b;
 };
 static CRITICAL_SECTION g_qlock;
 static CRITICAL_SECTION g_pollLock; // held by the worker while it polls
@@ -1139,15 +1307,43 @@ static void graph_poll()
         LeaveCriticalSection(&g_pollLock);
         return;
     }
-    LONGLONG pos = 0;
+    LONGLONG pos = 0, len = 0;
     OAFilterState st = State_Stopped;
-    g_seeking->GetCurrentPosition(&pos);
+    DVD_DOMAIN dom = DVD_DOMAIN_Stop;
+    ULONG title = 0, chapter = 0;
+    if (g_dvdInfo)
+    {
+        // a DVD: the time in the title, from the navigator
+        DVD_PLAYBACK_LOCATION2 loc;
+        DVD_HMSF_TIMECODE tc;
+        ULONG flags = 0;
+        g_dvdInfo->GetCurrentDomain(&dom);
+        if (SUCCEEDED(g_dvdInfo->GetCurrentLocation(&loc)))
+        {
+            title = loc.TitleNum;
+            chapter = loc.ChapterNum;
+            ULONG fps = (loc.TimeCodeFlags & DVD_TC_FLAG_25fps) ? 25 : 30;
+            pos = ((LONGLONG)loc.TimeCode.bHours * 3600 + loc.TimeCode.bMinutes * 60 + loc.TimeCode.bSeconds) * 10000000 +
+                  (LONGLONG)loc.TimeCode.bFrames * 10000000 / fps;
+        }
+        if (dom == DVD_DOMAIN_Title && SUCCEEDED(g_dvdInfo->GetTotalTitleTime(&tc, &flags)))
+            len = ((LONGLONG)tc.bHours * 3600 + tc.bMinutes * 60 + tc.bSeconds) * 10000000;
+    }
+    else
+        g_seeking->GetCurrentPosition(&pos);
     g_control->GetState(0, &st);
     LeaveCriticalSection(&g_pollLock);
     EnterCriticalSection(&g_qlock);
     g_pollPos = pos;
     g_pollState = st;
     g_pollValid = TRUE;
+    if (g_dvd)
+    {
+        g_dvdDomain = dom;
+        g_dvdTitle = title;
+        g_dvdChapter = chapter;
+        g_dvdTitleLen = len;
+    }
     LeaveCriticalSection(&g_qlock);
 }
 
@@ -1170,7 +1366,7 @@ static void graph_exec(const GraphCmd &c)
         // effect, so without a seek there is nothing left to play (run 20).
         g_control->GetState(0, &st);
         LONGLONG pic;
-        if (st == State_Paused && g_lastOp != G_SEEK && g_renderer && g_renderer->PicturePos(&pic))
+        if (!g_dvd && st == State_Paused && g_lastOp != G_SEEK && g_renderer && g_renderer->PicturePos(&pic))
             g_seeking->SetPositions(&pic, AM_SEEKING_AbsolutePositioning, NULL, AM_SEEKING_NoPositioning);
         g_control->Run();
         break;
@@ -1232,6 +1428,53 @@ static void graph_exec(const GraphCmd &c)
             g_control->Run(); // the renderer posts WM_DUSK_STEPDONE after one new frame
         }
         break;
+    case G_DVD: {
+        if (!g_dvdCtl)
+            break;
+        // no flags: the navigator queues the command and returns at once
+        // (with DVD_CMD_FLAG_Flush, ShowMenu waited for the buffers to empty)
+        const DWORD fl = DVD_CMD_FLAG_None;
+        POINT pt = {c.a, c.b};
+        HRESULT hr = S_OK;
+        switch (c.cmd)
+        {
+        case D_MENU: hr = g_dvdCtl->ShowMenu((DVD_MENU_ID)c.a, fl, NULL); break;
+        case D_SELECT: hr = g_dvdCtl->SelectRelativeButton((DVD_RELATIVE_BUTTON)c.a); break;
+        case D_ACTIVATE: hr = g_dvdCtl->ActivateButton(); break;
+        case D_BACK: hr = g_dvdCtl->ReturnFromSubmenu(fl, NULL); break;
+        case D_RESUME: hr = g_dvdCtl->Resume(fl, NULL); break;
+        case D_ACTIVATE_AT: {
+            // The navigator maps a window point to a button through the video
+            // renderer's IBasicVideo. Dusk's renderer doesn't offer it: with it
+            // the navigator also asks the renderer for Macrovision, which a GDI
+            // renderer can't do, and stops (run 40, DVD error 6). So menus go
+            // by the keyboard; a click that finds no button says so.
+            POINT wpt = {(LONG)(c.t & 0xFFFF), (LONG)((c.t >> 16) & 0xFFFF)};
+            if (FAILED(g_dvdCtl->ActivateAtPosition(wpt)))
+                PostMessageA(g_main, WM_DUSK_DVDFAIL, 99, 0);
+            break;
+        }
+        case D_CHAPTER: hr = g_dvdCtl->PlayChapterInTitle(c.a, c.b, fl, NULL); break;
+        case D_NEXTCH: hr = g_dvdCtl->PlayNextChapter(fl, NULL); break;
+        case D_PREVCH: hr = g_dvdCtl->PlayPrevChapter(fl, NULL); break;
+        case D_TIME: {
+            LONGLONG s = c.t / 10000000;
+            DVD_HMSF_TIMECODE tc = {(BYTE)(s / 3600), (BYTE)(s / 60 % 60), (BYTE)(s % 60), 0};
+            g_dvdCtl->PlayAtTime(&tc, fl, NULL);
+            break;
+        }
+        case D_AUDIO: g_dvdCtl->SelectAudioStream(c.a, fl, NULL); break;
+        case D_SUB:
+            g_dvdCtl->SelectSubpictureStream(c.a, fl, NULL);
+            g_dvdCtl->SetSubpictureState(TRUE, fl, NULL);
+            break;
+        case D_SUBSTATE: g_dvdCtl->SetSubpictureState(c.a, fl, NULL); break;
+        }
+        // pointing between buttons is no news; anything else the disc refuses is
+        if (FAILED(hr) && c.cmd != D_SELECT_AT)
+            PostMessageA(g_main, WM_DUSK_DVDFAIL, (WPARAM)c.cmd, (LPARAM)hr);
+        break;
+    }
     case G_QUIT: break;
     }
 }
@@ -1239,11 +1482,30 @@ static void graph_exec(const GraphCmd &c)
 static DWORD WINAPI graph_worker(LPVOID)
 {
     CoInitialize(NULL);
+    DWORD lastPoll = GetTickCount();
     for (;;)
     {
-        if (WaitForSingleObject(g_qevent, 250) == WAIT_TIMEOUT)
+        // Pump this thread's messages while waiting: the DVD Navigator makes
+        // a hidden window on the thread that runs its graph and sends it
+        // messages from its own thread. Unanswered, they held the navigator,
+        // and with it the picture and every later DVD command (run 40).
+        DWORD w = MsgWaitForMultipleObjects(1, &g_qevent, FALSE, 250, QS_ALLINPUT);
+        if (w == WAIT_OBJECT_0 + 1)
+        {
+            MSG m;
+            while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageA(&m);
+            if (GetTickCount() - lastPoll >= 250)
+            {
+                graph_poll();
+                lastPoll = GetTickCount();
+            }
+            continue;
+        }
+        if (w == WAIT_TIMEOUT)
         {
             graph_poll();
+            lastPoll = GetTickCount();
             continue;
         }
         for (;;)
@@ -1283,13 +1545,30 @@ static void graph_post(GraphOp op, LONGLONG t = 0, double rate = 1.0, const char
         g_pollValid = FALSE; // old position until the worker reads the new one
         LeaveCriticalSection(&g_qlock);
     }
-    GraphCmd c = {op, t, rate};
+    GraphCmd c = {op, t, rate, 0, 0, 0};
     EnterCriticalSection(&g_qlock);
     // a newer seek or speed replaces one still waiting at the end
     if (!g_queue.empty() && (op == G_SEEK || op == G_RATE) && g_queue.back().op == op)
         g_queue.back() = c;
     else
         g_queue.push_back(c);
+    InterlockedExchange(&g_busy, 1);
+    LeaveCriticalSection(&g_qlock);
+    if (label)
+        g_busyLabel = label;
+    SetEvent(g_qevent);
+}
+
+// a DVD Navigator command, on the worker like everything else
+static void dvd_cmd(int cmd, long a, long b, LONGLONG t)
+{
+    if (!g_control || !g_dvdCtl)
+        return;
+    const char *label = NULL;
+    g_busyLabel.clear(); // nothing to say in the status bar for these
+    GraphCmd c = {G_DVD, t, 1.0, cmd, a, b};
+    EnterCriticalSection(&g_qlock);
+    g_queue.push_back(c);
     InterlockedExchange(&g_busy, 1);
     LeaveCriticalSection(&g_qlock);
     if (label)
@@ -1384,7 +1663,7 @@ static void wait_open_thread()
 // Played to the end, or left in the first or last 5 s: forget it.
 static void remember_current()
 {
-    if (g_file.empty())
+    if (g_file.empty() || g_dvd)
         return;
     for (size_t i = 0; i < g_positions.size(); i++)
         if (!lstrcmpiA(g_positions[i].path.c_str(), g_file.c_str()))
@@ -1453,6 +1732,16 @@ static void close_media()
         g_events = NULL;
     }
     if (g_audio) { g_audio->Release(); g_audio = NULL; }
+    if (g_dvdCtl) { g_dvdCtl->Release(); g_dvdCtl = NULL; }
+    if (g_dvdInfo) { g_dvdInfo->Release(); g_dvdInfo = NULL; }
+    if (g_dvdNav) { g_dvdNav->Release(); g_dvdNav = NULL; }
+    g_dvd = FALSE;
+    g_dvdDomain = DVD_DOMAIN_Stop;
+    g_dvdTitle = g_dvdChapter = 0;
+    g_dvdTitleLen = 0;
+    g_chapters.clear();
+    g_chapTitle = 0;
+    g_abA = g_abB = -1;
     if (g_seeking) { g_seeking->Release(); g_seeking = NULL; }
     if (g_control) { g_control->Release(); g_control = NULL; }
     if (g_renderer) { g_renderer->Release(); g_renderer = NULL; }
@@ -1573,6 +1862,7 @@ static BOOL open_media(const std::string &path)
         HRESULT hr2 = S_OK;
         g_renderer = new CDuskRenderer(g_video, g_main, &hr2);
         g_renderer->AddRef();
+        g_renderer->SetColor(g_color[0], g_color[1], g_color[2], g_color[3]);
         // in the graph before rendering, so DirectShow connects video to it
         // instead of adding Windows' Video Renderer
         g_graph->AddFilter(g_renderer, L"Dusk Video Renderer");
@@ -1619,7 +1909,12 @@ static void finish_open(HRESULT hr)
     if (FAILED(hr))
     {
         char m[MAX_PATH + 128];
-        _snprintf(m, sizeof m, "Cannot play this file:\n%s\n\n(error 0x%08lX)", path.c_str(), (unsigned long)hr);
+        if (g_dvd && hr == REGDB_E_CLASSNOTREG)
+            _snprintf(m, sizeof m, "Cannot play this DVD: Windows' DVD Navigator (from DirectX) is not installed.\n%s",
+                      path.c_str());
+        else
+            _snprintf(m, sizeof m, "Cannot play this %s:\n%s\n\n(error 0x%08lX)", g_dvd ? "DVD" : "file", path.c_str(),
+                      (unsigned long)hr);
         m[sizeof m - 1] = 0;
         g_openSeek = -1;
         if (g_audioFilter)
@@ -1665,11 +1960,30 @@ static void finish_open(HRESULT hr)
     g_graph->QueryInterface(IID_IBasicAudio, (void **)&g_audio);
     if (g_events)
         g_events->SetNotifyWindow((OAHWND)g_main, WM_GRAPHNOTIFY, 0);
-    if (g_seeking)
+    if (g_dvd)
+    {
+        // The navigator sends video and sound from one thread, the video some
+        // way ahead. With the sound renderer as the clock, a picture waiting
+        // for its time held up the sound it was waiting for, and the clock
+        // stopped with it (run 40: the title froze after a few frames). The
+        // system clock keeps going whatever the sound does.
+        IReferenceClock *clk = NULL;
+        IMediaFilter *mf = NULL;
+        if (SUCCEEDED(CoCreateInstance(CLSID_SystemClock, NULL, CLSCTX_INPROC_SERVER, IID_IReferenceClock, (void **)&clk)) &&
+            SUCCEEDED(g_graph->QueryInterface(IID_IMediaFilter, (void **)&mf)))
+            mf->SetSyncSource(clk);
+        if (mf)
+            mf->Release();
+        if (clk)
+            clk->Release();
+    }
+    if (g_seeking && !g_dvd)
     {
         g_seeking->SetTimeFormat(&TIME_FORMAT_MEDIA_TIME);
         g_seeking->GetDuration(&g_duration);
     }
+    load_chapters();
+    apply_audio_delay(FALSE);
     SendMessageA(g_seek, TBM_SETRANGEMAX, TRUE, 1000);
     g_file = path;
     add_recent(path);
@@ -1680,10 +1994,11 @@ static void finish_open(HRESULT hr)
     set_title();
     if (g_renderer && g_autoZoom && !IsZoomed(g_main) && !g_fullscreen)
         zoom(g_zoomSel); // the video size is known once the renderer is connected
-    start_subs(path);
+    if (!g_dvd)
+        start_subs(path);
     update_toolbar_enabled(TRUE, g_renderer != NULL, TRUE);
     // a favorite's position, else where this file was left last time
-    LONGLONG start = g_openSeek >= 0 ? g_openSeek : g_rememberPos ? remembered_pos(path) : 0;
+    LONGLONG start = g_dvd ? 0 : g_openSeek >= 0 ? g_openSeek : g_rememberPos ? remembered_pos(path) : 0;
     g_openSeek = -1;
     if (start > 0 && (g_duration <= 0 || start < g_duration))
     {
@@ -1698,6 +2013,16 @@ static void finish_open(HRESULT hr)
 
 static void seek_to(LONGLONG t)
 {
+    if (g_dvd)
+    {
+        // only within a title, and the navigator goes by whole seconds
+        if (g_dvdDomain == DVD_DOMAIN_Title && t >= 0 && (g_duration <= 0 || t < g_duration))
+        {
+            g_lastPos = t;
+            dvd_cmd(D_TIME, 0, 0, t);
+        }
+        return;
+    }
     if (!g_seeking)
         return;
     if (t < 0)
@@ -1734,6 +2059,11 @@ static void set_rate(double r)
 {
     if (!g_seeking || !g_control)
         return;
+    if (g_dvd)
+    {
+        osd("Speed changes are not available for DVDs");
+        return;
+    }
     // DirectSound can't play faster than about 100 kHz, so with sound x2 is
     // the most (44.1/48 kHz x4 would be 176/192 kHz: in run 18 the change
     // to x4 never came back)
@@ -1774,7 +2104,7 @@ static void rate_done(HRESULT hr, double r)
 
 static void frame_step()
 {
-    if (!g_control || !g_renderer || g_ended)
+    if (!g_control || !g_renderer || g_ended || g_dvd)
         return;
     g_stoppedUI = g_starting = FALSE;
     g_target = 2;
@@ -1799,6 +2129,12 @@ static void end_of_file()
 {
     if (g_ended)
         return;
+    if (g_abA >= 0 && g_abB > g_abA && !g_dvd)
+    {
+        seek_to(g_abA);
+        play();
+        return;
+    }
     if (g_repeat)
     {
         seek_to(0);
@@ -1828,6 +2164,8 @@ static void update_ui()
     char a[32], b[32], line[96];
     if (graph_busy())
     {
+        if (g_busyLabel.empty())
+            return; // a DVD menu command: keep the status as it is
         // don't wait on the graph while the worker changes it
         char busy[96];
         if (g_rateWanted != 1.0 && g_busyLabel.compare(0, 8, "Changing") != 0)
@@ -1854,6 +2192,11 @@ static void update_ui()
     LeaveCriticalSection(&g_qlock);
     if (!valid)
         return;
+    if (g_dvd)
+    {
+        update_ui_dvd(cur, s);
+        return;
+    }
     LONGLONG clock = cur, pic;
     // show where the picture is: on a slow machine the graph's clock follows
     // the sound and can be seconds away from the picture
@@ -1871,6 +2214,13 @@ static void update_ui()
     g_lastPos = cur;
     if (g_starting && g_startPos < 0)
         g_startPos = cur;
+    // A-B repeat: back to A once the picture passes B
+    if (g_abA >= 0 && g_abB > g_abA && !g_ended && !g_seekPending && g_target == 1 && s == State_Running &&
+        cur >= g_abB)
+    {
+        seek_to(g_abA);
+        return;
+    }
     // The picture has ended: if Windows' end-of-file notice is held up by
     // the sound renderer, end anyway once the clock reaches the end, or
     // after two seconds.
@@ -2095,7 +2445,19 @@ static void open_user(const std::string &path)
             load_subtitle(path);
         return;
     }
+    std::string vts;
+    const char *ext = strrchr(path.c_str(), '.');
     DWORD attr = GetFileAttributesA(path.c_str());
+    if (((attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) || (ext && !lstrcmpiA(ext, ".ifo"))) &&
+        dvd_folder(path, &vts))
+    {
+        // a DVD drive, its VIDEO_TS folder or VIDEO_TS.IFO
+        g_plist.clear();
+        g_plCur = -1;
+        pl_refresh();
+        open_dvd(path);
+        return;
+    }
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
     {
         // a folder: its media files as the playlist, as MPC-HC does (run 34
@@ -2423,8 +2785,39 @@ static INT_PTR CALLBACK favorg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
 // Next/previous: in the playlist when it holds more than one file, else
 // the next/previous media file in the same folder (MPC-HC does both).
 static void open_neighbour(int dir);
+static void jump_chapter(size_t n);
 static void navigate(int dir)
 {
+    // MPC-HC: Previous and Next go by chapter while there are chapters
+    if (g_dvd)
+    {
+        dvd_cmd(dir > 0 ? D_NEXTCH : D_PREVCH);
+        return;
+    }
+    if (!g_chapters.empty() && g_control)
+    {
+        LONGLONG cur = g_lastPos;
+        if (dir > 0)
+        {
+            for (size_t i = 0; i < g_chapters.size(); i++)
+                if (g_chapters[i].t > cur + 10000000)
+                {
+                    jump_chapter(i);
+                    return;
+                }
+        }
+        else
+        {
+            // back to the start of this chapter, or the one before if it has
+            // only just begun
+            for (size_t i = g_chapters.size(); i-- > 0;)
+                if (g_chapters[i].t < cur - 30000000)
+                {
+                    jump_chapter(i);
+                    return;
+                }
+        }
+    }
     if (g_plist.size() > 1)
     {
         int n = (g_plCur >= 0 ? g_plCur : 0) + dir;
@@ -2572,7 +2965,7 @@ static std::string find_external_subs(const std::string &video)
 
 struct SubItem
 {
-    int kind;   // 1 the external file, 2 a track of the splitter
+    int kind;   // 1 the external file, 2 a track of the splitter, 3 a DVD subpicture stream
     long index; // IAMStreamSelect index
     std::string name;
     BOOL selected;
@@ -2581,6 +2974,22 @@ struct SubItem
 static std::vector<SubItem> sub_items()
 {
     std::vector<SubItem> out;
+    if (g_dvdInfo)
+    {
+        ULONG n = 0, cur = 0;
+        BOOL off = TRUE;
+        if (SUCCEEDED(g_dvdInfo->GetCurrentSubpicture(&n, &cur, &off)))
+            for (ULONG i = 0; i < n && i < 32; i++)
+            {
+                BOOL en = FALSE;
+                if (FAILED(g_dvdInfo->IsSubpictureStreamEnabled(i, &en)) || !en)
+                    continue;
+                LCID lc = 0;
+                g_dvdInfo->GetSubpictureLanguage(i, &lc);
+                out.push_back({3, (long)i, lang_name(lc), !off && i == cur});
+            }
+        return out;
+    }
     if (!g_extSubPath.empty())
         out.push_back({1, -1, base_name(g_extSubPath), g_subSource == 1});
     IAMStreamSelect *ss = stream_select();
@@ -2635,6 +3044,13 @@ static void select_sub(size_t n)
     std::vector<SubItem> t = sub_items();
     if (n >= t.size())
         return;
+    if (t[n].kind == 3)
+    {
+        dvd_cmd(D_SUB, t[n].index);
+        g_subsOn = TRUE;
+        osd("Subtitles: " + t[n].name);
+        return;
+    }
     if (t[n].kind == 2)
     {
         IAMStreamSelect *ss = stream_select();
@@ -2750,6 +3166,627 @@ static void start_subs(const std::string &path)
         }
     }
     apply_subs();
+}
+
+// ---- chapters (MPC-HC: Navigate > Jump To, Previous/Next by chapter) ----
+static void build_chapter_menu()
+{
+    if (!g_chapMenu)
+        return;
+    clear_menu(g_chapMenu);
+    if (g_chapters.empty())
+    {
+        AppendMenuA(g_chapMenu, MF_STRING | MF_GRAYED, ID_CHAPTERS, "(none)");
+        return;
+    }
+    int cur = -1;
+    if (g_dvd)
+        cur = (int)g_dvdChapter - 1;
+    else
+        for (size_t i = 0; i < g_chapters.size(); i++)
+            if (g_chapters[i].t <= g_lastPos + 5000000)
+                cur = (int)i;
+    UINT maxItems = ID_NAVIGATE_JUMPTO_SUBITEM_END - ID_NAVIGATE_JUMPTO_SUBITEM_START + 1;
+    for (size_t i = 0; i < g_chapters.size() && i < maxItems; i++)
+    {
+        std::string name;
+        for (const char *c = g_chapters[i].name.c_str(); *c; c++)
+        {
+            if (*c == '&')
+                name += '&'; // shown as one "&"
+            name += *c;
+        }
+        char label[300], tm[32] = "";
+        if (g_chapters[i].t >= 0)
+            format_time(g_chapters[i].t, tm, sizeof tm);
+        _snprintf(label, sizeof label, "%s%s%s", name.c_str(), tm[0] ? "\t" : "", tm);
+        label[sizeof label - 1] = 0;
+        AppendMenuA(g_chapMenu, MF_STRING | ((int)i == cur ? MF_CHECKED : 0), ID_NAVIGATE_JUMPTO_SUBITEM_START + (UINT)i,
+                    label);
+    }
+}
+
+// the splitter's chapters (IAMExtendedSeeking markers, numbered from 1), or
+// the chapters of the DVD title playing
+static void load_chapters()
+{
+    g_chapters.clear();
+    if (g_dvd)
+    {
+        ULONG title, n = 0;
+        EnterCriticalSection(&g_qlock);
+        title = g_dvdTitle;
+        LeaveCriticalSection(&g_qlock);
+        g_chapTitle = title;
+        if (g_dvdInfo && title && SUCCEEDED(g_dvdInfo->GetNumberOfChapters(title, &n)))
+            for (ULONG i = 1; i <= n && i <= 999; i++)
+            {
+                char nm[32];
+                _snprintf(nm, sizeof nm, "Chapter %lu", (unsigned long)i);
+                g_chapters.push_back({-1, nm});
+            }
+    }
+    else
+    {
+        std::vector<IBaseFilter *> fs = graph_filters();
+        for (size_t i = 0; i < fs.size(); i++)
+        {
+            IAMExtendedSeeking *es = NULL;
+            long caps = 0, n = 0;
+            if (g_chapters.empty() && SUCCEEDED(fs[i]->QueryInterface(IID_IAMExtendedSeeking, (void **)&es)) && es)
+            {
+                if (SUCCEEDED(es->get_ExSeekCapabilities(&caps)) && (caps & AM_EXSEEK_MARKERSEEK) &&
+                    SUCCEEDED(es->get_MarkerCount(&n)))
+                    for (long k = 1; k <= n; k++)
+                    {
+                        double t = 0;
+                        if (FAILED(es->GetMarkerTime(k, &t)))
+                            continue;
+                        BSTR b = NULL;
+                        std::string name;
+                        if (SUCCEEDED(es->GetMarkerName(k, &b)) && b)
+                        {
+                            name = narrow(b);
+                            SysFreeString(b);
+                        }
+                        if (name.empty())
+                        {
+                            char nm[32];
+                            _snprintf(nm, sizeof nm, "Chapter %ld", k);
+                            name = nm;
+                        }
+                        g_chapters.push_back({(LONGLONG)(t * 10000000.0 + 0.5), name});
+                    }
+                es->Release();
+            }
+            fs[i]->Release();
+        }
+        std::stable_sort(g_chapters.begin(), g_chapters.end(),
+                         [](const Chapter &x, const Chapter &y) { return x.t < y.t; });
+    }
+    build_chapter_menu();
+    InvalidateRect(g_seek, NULL, FALSE);
+}
+
+static void jump_chapter(size_t n)
+{
+    if (n >= g_chapters.size())
+        return;
+    if (g_dvd)
+        dvd_cmd(D_CHAPTER, (long)g_chapTitle, (long)n + 1);
+    else
+    {
+        seek_to(g_chapters[n].t);
+        if (g_ended || g_target == 0)
+            play();
+    }
+    osd(g_chapters[n].name);
+}
+
+// ---- A-B repeat (MPC-HC: [ and ]) ----
+static void ab_status()
+{
+    char a[32], b[32], t[96];
+    if (g_abA < 0 && g_abB < 0)
+        lstrcpyA(t, "A-B repeat off");
+    else
+    {
+        format_time(g_abA < 0 ? 0 : g_abA, a, sizeof a);
+        if (g_abB >= 0)
+        {
+            format_time(g_abB, b, sizeof b);
+            _snprintf(t, sizeof t, "A-B repeat: %s - %s", a, b);
+        }
+        else
+            _snprintf(t, sizeof t, "A-B repeat: A at %s", a);
+    }
+    t[sizeof t - 1] = 0;
+    osd(t);
+    InvalidateRect(g_seek, NULL, FALSE);
+}
+
+static void ab_mark(int which)
+{
+    if (!g_control || g_dvd)
+        return;
+    LONGLONG pos = g_lastPos;
+    if (which == 0)
+    {
+        g_abA = pos;
+        if (g_abB >= 0 && g_abB <= g_abA)
+            g_abB = -1;
+    }
+    else
+    {
+        if (g_abA < 0)
+            g_abA = 0;
+        if (pos <= g_abA)
+        {
+            osd("Repeat point B must come after A");
+            return;
+        }
+        g_abB = pos;
+    }
+    ab_status();
+}
+
+// ---- audio delay (MPC-HC: Num + / Num -, 10 ms) ----
+// Dusk Audio Decoder does the delaying. Its SetAudioDelay also saves every
+// setting to the registry, where it would stay for Windows Media Player too:
+// the user's own saved delay is put back right after, so the player's change
+// lasts only while Dusk Player runs.
+static void apply_audio_delay(BOOL announce)
+{
+    if (!announce && g_audioDelay == 0)
+        return; // nothing to change on a new file
+    ILAVAudioSettings *as = NULL;
+    std::vector<IBaseFilter *> fs = graph_filters();
+    for (size_t i = 0; i < fs.size(); i++)
+    {
+        if (!as)
+            fs[i]->QueryInterface(IID_ILAVAudioSettings, (void **)&as);
+        fs[i]->Release();
+    }
+    if (!as)
+    {
+        if (announce)
+            osd(g_control ? "Audio delay needs Dusk Audio Decoder (not in use for this file)" : "Audio delay: no file open");
+        return;
+    }
+    static const char *key = "Software\\LAV\\Audio";
+    DWORD en = 0, d = 0, type, size;
+    BOOL haveEn = FALSE, haveD = FALSE;
+    HKEY k;
+    if (RegOpenKeyExA(HKEY_CURRENT_USER, key, 0, KEY_READ, &k) == ERROR_SUCCESS)
+    {
+        size = sizeof en;
+        haveEn = RegQueryValueExA(k, "AudioDelayEnabled", NULL, &type, (BYTE *)&en, &size) == ERROR_SUCCESS && type == REG_DWORD;
+        size = sizeof d;
+        haveD = RegQueryValueExA(k, "AudioDelay", NULL, &type, (BYTE *)&d, &size) == ERROR_SUCCESS && type == REG_DWORD;
+        RegCloseKey(k);
+    }
+    int total = (haveEn && en && haveD ? (int)d : 0) + g_audioDelay;
+    as->SetAudioDelay(total != 0, total);
+    as->Release();
+    if (RegOpenKeyExA(HKEY_CURRENT_USER, key, 0, KEY_WRITE, &k) == ERROR_SUCCESS)
+    {
+        if (haveEn)
+            RegSetValueExA(k, "AudioDelayEnabled", 0, REG_DWORD, (BYTE *)&en, sizeof en);
+        else
+            RegDeleteValueA(k, "AudioDelayEnabled");
+        if (haveD)
+            RegSetValueExA(k, "AudioDelay", 0, REG_DWORD, (BYTE *)&d, sizeof d);
+        else
+            RegDeleteValueA(k, "AudioDelay");
+        RegCloseKey(k);
+    }
+    if (announce)
+    {
+        char t[48];
+        _snprintf(t, sizeof t, "Audio delay: %+d ms", g_audioDelay);
+        t[sizeof t - 1] = 0;
+        osd(t);
+    }
+}
+
+// ---- colour controls ----
+static void color_step(int which, int delta)
+{
+    static const char *names[] = {"Brightness", "Contrast", "Hue", "Saturation"};
+    int lim = which == 2 ? 180 : 100;
+    if (which < 0)
+        g_color[0] = g_color[1] = g_color[2] = g_color[3] = 0;
+    else
+        g_color[which] = std::max(-lim, std::min(lim, g_color[which] + delta));
+    if (g_renderer)
+        g_renderer->SetColor(g_color[0], g_color[1], g_color[2], g_color[3]);
+    char t[48];
+    if (which < 0)
+        lstrcpyA(t, "Color controls reset");
+    else
+        _snprintf(t, sizeof t, "%s: %+d", names[which], g_color[which]);
+    t[sizeof t - 1] = 0;
+    osd(t);
+}
+
+// ---- Save Image (MPC-HC: Alt+I with a dialog, F5 straight to the folder) ----
+static std::string snapshot_folder()
+{
+    if (!g_snapDir.empty())
+    {
+        DWORD a = GetFileAttributesA(g_snapDir.c_str());
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+            return g_snapDir;
+    }
+    char p[MAX_PATH] = "";
+    if (SHGetSpecialFolderPathA(g_main, p, 0x27 /* CSIDL_MYPICTURES */, FALSE) && p[0])
+        return p;
+    if (SHGetSpecialFolderPathA(g_main, p, CSIDL_PERSONAL, FALSE) && p[0])
+        return p;
+    return exe_dir();
+}
+
+// MPC-HC's name: <file>_snapshot_<hh.mm.ss>
+static std::string snapshot_name()
+{
+    std::string base = g_dvd ? "DVD" : base_name(g_file);
+    size_t dot = base.find_last_of('.');
+    if (dot != std::string::npos && dot > 0 && !g_dvd)
+        base = base.substr(0, dot);
+    LONGLONG s = g_lastPos / 10000000;
+    char t[32];
+    _snprintf(t, sizeof t, "_snapshot_%02d.%02d.%02d", (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+    t[sizeof t - 1] = 0;
+    return base + t;
+}
+
+static void save_image_cmd(BOOL ask)
+{
+    static const char *exts[] = {".bmp", ".png", ".jpg"};
+    BYTE *rgb = NULL;
+    int w = 0, h = 0;
+    if (!g_renderer || !g_renderer->GrabFrame(&rgb, &w, &h))
+    {
+        osd("There is no picture to save");
+        return;
+    }
+    std::string dir = snapshot_folder(), name = snapshot_name(), path;
+    int type = g_snapType;
+    if (ask)
+    {
+        char file[MAX_PATH];
+        lstrcpynA(file, (name + exts[type]).c_str(), sizeof file);
+        // the list's order: JPEG, PNG, BMP
+        static const int byIndex[] = {IMG_JPG, IMG_JPG, IMG_PNG, IMG_BMP};
+        OPENFILENAMEA ofn;
+        ZeroMemory(&ofn, sizeof ofn);
+        ofn.lStructSize = OPENFILENAME_SIZE_VERSION_400A;
+        ofn.hwndOwner = g_main;
+        ofn.lpstrFilter = "JPEG (*.jpg)\0*.jpg\0PNG (*.png)\0*.png\0BMP (*.bmp)\0*.bmp\0";
+        ofn.nFilterIndex = type == IMG_JPG ? 1 : type == IMG_PNG ? 2 : 3;
+        ofn.lpstrFile = file;
+        ofn.nMaxFile = sizeof file;
+        ofn.lpstrInitialDir = dir.c_str();
+        ofn.lpstrTitle = "Save Image";
+        ofn.lpstrDefExt = exts[type] + 1;
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST;
+        if (!GetSaveFileNameA(&ofn))
+        {
+            HeapFree(GetProcessHeap(), 0, rgb);
+            return;
+        }
+        path = file;
+        type = ofn.nFilterIndex <= 3 ? byIndex[ofn.nFilterIndex] : IMG_JPG;
+        // a name typed with its own extension wins over the list
+        const char *e = strrchr(file, '.');
+        if (e && !lstrcmpiA(e, ".png"))
+            type = IMG_PNG;
+        else if (e && !lstrcmpiA(e, ".bmp"))
+            type = IMG_BMP;
+        else if (e && (!lstrcmpiA(e, ".jpg") || !lstrcmpiA(e, ".jpeg")))
+            type = IMG_JPG;
+        size_t slash = path.find_last_of('\\');
+        if (slash != std::string::npos)
+            g_snapDir = path.substr(0, slash);
+        g_snapType = type;
+    }
+    else
+    {
+        path = dir + (dir.empty() || dir[dir.size() - 1] == '\\' ? "" : "\\") + name + exts[type];
+        for (int i = 2; i < 100 && GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES; i++)
+        {
+            char n[16];
+            _snprintf(n, sizeof n, " (%d)", i);
+            path = dir + "\\" + name + n + exts[type];
+        }
+    }
+    BOOL ok = save_image(path.c_str(), rgb, w, h, type, 90);
+    HeapFree(GetProcessHeap(), 0, rgb);
+    if (ok)
+        osd("Saved " + base_name(path));
+    else
+    {
+        std::string m = "Could not save the image:\n" + path;
+        msgbox(m.c_str());
+    }
+}
+
+// ---- DVD ----
+// path: a drive, a folder holding VIDEO_TS, VIDEO_TS itself or its
+// VIDEO_TS.IFO. *vts gets the VIDEO_TS folder.
+static BOOL dvd_folder(std::string p, std::string *vts)
+{
+    UINT oldMode = SetErrorMode(SEM_FAILCRITICALERRORS); // no "insert a disc" box for an empty drive
+    const char *e = strrchr(p.c_str(), '.');
+    if (e && !lstrcmpiA(e, ".ifo"))
+        p = p.substr(0, p.find_last_of('\\'));
+    while (p.size() > 3 && p[p.size() - 1] == '\\')
+        p.erase(p.size() - 1);
+    std::string sep = p.size() && p[p.size() - 1] == '\\' ? "" : "\\";
+    BOOL found = FALSE;
+    if (GetFileAttributesA((p + sep + "VIDEO_TS\\VIDEO_TS.IFO").c_str()) != INVALID_FILE_ATTRIBUTES)
+    {
+        *vts = p + sep + "VIDEO_TS";
+        found = TRUE;
+    }
+    else if (GetFileAttributesA((p + sep + "VIDEO_TS.IFO").c_str()) != INVALID_FILE_ATTRIBUTES)
+    {
+        *vts = p;
+        found = TRUE;
+    }
+    SetErrorMode(oldMode);
+    return found;
+}
+
+static BOOL dvd_in_menu()
+{
+    EnterCriticalSection(&g_qlock);
+    BOOL m = g_dvd && (g_dvdDomain == DVD_DOMAIN_VideoManagerMenu || g_dvdDomain == DVD_DOMAIN_VideoTitleSetMenu);
+    LeaveCriticalSection(&g_qlock);
+    return m;
+}
+
+// The navigator's pins, video first: Dusk Video takes the video and, once
+// that is connected, the subpicture stream (menus' buttons, subtitles).
+static DWORD WINAPI dvd_open_thread(LPVOID)
+{
+    CoInitialize(NULL);
+    BOOL video = FALSE, any = FALSE;
+    for (int pass = 0; pass < 2; pass++)
+    {
+        IEnumPins *e = NULL;
+        IPin *pin = NULL;
+        if (!g_dvdNav || FAILED(g_dvdNav->EnumPins(&e)))
+            break;
+        while (e->Next(1, &pin, NULL) == S_OK)
+        {
+            PIN_DIRECTION dir;
+            IPin *peer = NULL;
+            BOOL isVideo = FALSE;
+            pin->QueryDirection(&dir);
+            IEnumMediaTypes *em = NULL;
+            AM_MEDIA_TYPE *mt = NULL;
+            if (SUCCEEDED(pin->EnumMediaTypes(&em)))
+            {
+                if (em->Next(1, &mt, NULL) == S_OK && mt)
+                {
+                    isVideo = mt->subtype == MEDIASUBTYPE_MPEG2_VIDEO;
+                    DeleteMediaType(mt);
+                }
+                em->Release();
+            }
+            if (dir == PINDIR_OUTPUT && (pass == 0) == isVideo && FAILED(pin->ConnectedTo(&peer)))
+            {
+                if (SUCCEEDED(g_graph->Render(pin)))
+                {
+                    any = TRUE;
+                    if (isVideo)
+                        video = TRUE;
+                }
+            }
+            if (peer)
+                peer->Release();
+            pin->Release();
+        }
+        e->Release();
+    }
+    CoUninitialize();
+    PostMessageA(g_main, WM_DUSK_OPENDONE, (WPARAM)(video || any ? S_OK : VFW_E_CANNOT_RENDER), 0);
+    return 0;
+}
+
+static BOOL open_dvd(const std::string &path)
+{
+    std::string vts;
+    if (!dvd_folder(path, &vts))
+    {
+        std::string m = "No DVD video (a VIDEO_TS folder) was found in:\n" + path;
+        msgbox(m.c_str());
+        return FALSE;
+    }
+    close_media();
+    set_status("Opening DVD...");
+    HRESULT hr = CoCreateInstance(CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER, IID_IGraphBuilder, (void **)&g_graph);
+    if (SUCCEEDED(hr))
+    {
+        HRESULT hr2 = S_OK;
+        g_renderer = new CDuskRenderer(g_video, g_main, &hr2);
+        g_renderer->AddRef();
+        g_renderer->SetColor(g_color[0], g_color[1], g_color[2], g_color[3]);
+        g_graph->AddFilter(g_renderer, L"Dusk Video Renderer");
+        if (!g_audioRenderer.empty() && (g_audioFilter = create_audio_renderer(g_audioRenderer)) != NULL)
+            g_graph->AddFilter(g_audioFilter, widen(g_audioRenderer).c_str());
+        hr = CoCreateInstance(CLSID_DVDNavigator, NULL, CLSCTX_INPROC_SERVER, IID_IBaseFilter, (void **)&g_dvdNav);
+    }
+    if (SUCCEEDED(hr))
+        hr = g_graph->AddFilter(g_dvdNav, L"DVD Navigator");
+    if (SUCCEEDED(hr))
+        hr = g_dvdNav->QueryInterface(IID_IDvdControl2, (void **)&g_dvdCtl);
+    if (SUCCEEDED(hr))
+        hr = g_dvdNav->QueryInterface(IID_IDvdInfo2, (void **)&g_dvdInfo);
+    if (SUCCEEDED(hr))
+        hr = g_dvdCtl->SetDVDDirectory(widen(vts).c_str());
+    if (SUCCEEDED(hr))
+    {
+        g_dvdCtl->SetOption(DVD_ResetOnStop, FALSE);
+        g_dvdCtl->SetOption(DVD_NotifyParentalLevelChange, FALSE);
+        g_dvdCtl->SetOption(DVD_HMSF_TimeCodeEvents, TRUE);
+        g_dvd = TRUE;
+        g_opening = path;
+        DWORD id;
+        g_openThread = CreateThread(NULL, 0, dvd_open_thread, NULL, 0, &id);
+        if (!g_openThread)
+            hr = HRESULT_FROM_WIN32(GetLastError());
+    }
+    InvalidateRect(g_video, NULL, TRUE);
+    if (FAILED(hr))
+    {
+        g_dvd = TRUE; // so finish_open words its message for a DVD
+        g_opening = path;
+        finish_open(hr);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static int CALLBACK dvd_browse_proc(HWND h, UINT msg, LPARAM, LPARAM data)
+{
+    if (msg == BFFM_INITIALIZED && data)
+        SendMessageA(h, BFFM_SETSELECTIONA, TRUE, data);
+    return 0;
+}
+
+static void open_dvd_dialog()
+{
+    // start at a drive with a DVD in it
+    char sel[8] = "";
+    for (char d = 'C'; d <= 'Z' && !sel[0]; d++)
+    {
+        char root[4] = {d, ':', '\\', 0};
+        std::string vts;
+        if (GetDriveTypeA(root) == DRIVE_CDROM && dvd_folder(root, &vts))
+            lstrcpyA(sel, root);
+    }
+    BROWSEINFOA bi;
+    ZeroMemory(&bi, sizeof bi);
+    char name[MAX_PATH];
+    bi.hwndOwner = g_main;
+    bi.pszDisplayName = name;
+    bi.lpszTitle = "Choose the DVD drive, or a folder that holds a VIDEO_TS folder:";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS;
+    bi.lpfn = dvd_browse_proc;
+    bi.lParam = sel[0] ? (LPARAM)sel : 0;
+    LPITEMIDLIST id = SHBrowseForFolderA(&bi);
+    if (!id)
+        return;
+    char path[MAX_PATH] = "";
+    BOOL ok = SHGetPathFromIDListA(id, path);
+    CoTaskMemFree(id);
+    if (ok && path[0])
+    {
+        g_plist.clear();
+        g_plCur = -1;
+        pl_refresh();
+        open_dvd(path);
+    }
+}
+
+// the status bar and seek bar while a DVD plays: the navigator's title time
+static void update_ui_dvd(LONGLONG cur, OAFilterState s)
+{
+    DVD_DOMAIN dom;
+    ULONG title, chap;
+    LONGLONG len;
+    EnterCriticalSection(&g_qlock);
+    dom = g_dvdDomain;
+    title = g_dvdTitle;
+    chap = g_dvdChapter;
+    len = g_dvdTitleLen;
+    LeaveCriticalSection(&g_qlock);
+    BOOL inTitle = dom == DVD_DOMAIN_Title;
+    if (inTitle && title != g_chapTitle)
+        load_chapters();
+    if (!inTitle)
+        cur = len = 0;
+    g_duration = len;
+    g_lastPos = cur;
+    if (!g_seekDragging)
+        SendMessageA(g_seek, TBM_SETPOS, TRUE, len > 0 ? (LPARAM)(cur * 1000 / len) : 0);
+    char line[96], a[32], b[32];
+    const char *st = g_ended ? "Finished" : dvd_in_menu() ? "DVD Menu" : s == State_Running ? "Playing"
+                     : s == State_Paused ? "Paused" : "Stopped";
+    if (inTitle && !g_ended)
+        _snprintf(line, sizeof line, "%s    Title %lu, Chapter %lu", st, (unsigned long)title, (unsigned long)chap);
+    else
+        _snprintf(line, sizeof line, "%s", st);
+    line[sizeof line - 1] = 0;
+    if (GetTickCount() < g_osdUntil && !g_osd.empty())
+        lstrcpynA(line, g_osd.c_str(), sizeof line);
+    set_status(line);
+    if (len > 0)
+    {
+        format_time(cur, a, sizeof a);
+        format_time(len, b, sizeof b);
+        _snprintf(line, sizeof line, "%s / %s", a, b);
+        line[sizeof line - 1] = 0;
+        set_status_time(line);
+    }
+    else
+        set_status_time("");
+}
+
+static void dvd_event(long code, LONG_PTR p1)
+{
+    switch (code)
+    {
+    case EC_DVD_DOMAIN_CHANGE:
+        EnterCriticalSection(&g_qlock);
+        g_dvdDomain = (DVD_DOMAIN)p1;
+        LeaveCriticalSection(&g_qlock);
+        break;
+    case EC_DVD_TITLE_CHANGE:
+        EnterCriticalSection(&g_qlock);
+        g_dvdTitle = (ULONG)p1;
+        LeaveCriticalSection(&g_qlock);
+        load_chapters();
+        break;
+    case EC_DVD_CHAPTER_START:
+        EnterCriticalSection(&g_qlock);
+        g_dvdChapter = (ULONG)p1;
+        LeaveCriticalSection(&g_qlock);
+        break;
+    case EC_DVD_PLAYBACK_STOPPED:
+        end_of_file();
+        break;
+    case EC_DVD_ERROR: {
+        const char *m;
+        switch (p1)
+        {
+        case DVD_ERROR_CopyProtectFail:
+            m = "This DVD is copy-protected, and the decoder could not unlock it.";
+            break;
+        case DVD_ERROR_InvalidDiscRegion:
+        case DVD_ERROR_IncompatibleSystemAndDecoderRegions:
+        case DVD_ERROR_IncompatibleDiscAndDecoderRegions:
+            m = "This DVD is for a different region.";
+            break;
+        case DVD_ERROR_LowParentalLevel:
+            m = "This DVD's parental level is above the one set.";
+            break;
+        case DVD_ERROR_InvalidDVD1_0Disc:
+            m = "This DVD is not a valid DVD-Video disc.";
+            break;
+        default:
+            m = "The DVD Navigator stopped with an error.";
+        }
+        pause();
+        char full[160];
+        _snprintf(full, sizeof full, "%s\n\n(DVD error %ld)", m, (long)p1);
+        full[sizeof full - 1] = 0;
+        msgbox(full);
+        break;
+    }
+    }
 }
 
 // ---- Options dialog (MPC-HC's Options tree, with the pages that apply) ----
@@ -2890,7 +3927,11 @@ static std::string command_name(UINT id)
                  {ID_PLAY_SEEKBACKWARDMED, "Jump Backward (medium)"},
                  {ID_PLAY_SEEKFORWARDLARGE, "Jump Forward (large)"},
                  {ID_PLAY_SEEKBACKWARDLARGE, "Jump Backward (large)"},
-                 {ID_STREAM_AUDIO_NEXT, "Next Audio Track"}};
+                 {ID_STREAM_AUDIO_NEXT, "Next Audio Track"},
+                 {ID_NAVIGATE_MENU_LEFT, "DVD Menu Left"},
+                 {ID_NAVIGATE_MENU_RIGHT, "DVD Menu Right"},
+                 {ID_NAVIGATE_MENU_UP, "DVD Menu Up"},
+                 {ID_NAVIGATE_MENU_DOWN, "DVD Menu Down"}};
     for (size_t i = 0; i < sizeof extra / sizeof extra[0]; i++)
         if (extra[i].id == id)
             return extra[i].name;
@@ -3220,6 +4261,11 @@ static void on_command(UINT id)
             open_user(std::string(g_recent[n]));
         return;
     }
+    if (id >= ID_NAVIGATE_JUMPTO_SUBITEM_START && id <= ID_NAVIGATE_JUMPTO_SUBITEM_END)
+    {
+        jump_chapter(id - ID_NAVIGATE_JUMPTO_SUBITEM_START);
+        return;
+    }
     if (id >= ID_SUB_FIRST && id < ID_SUB_FIRST + 64)
     {
         select_sub(id - ID_SUB_FIRST);
@@ -3252,6 +4298,44 @@ static void on_command(UINT id)
     case ID_FILE_OPENQUICK:
     case ID_FILE_OPENMEDIA: open_dialog(); break;
     case ID_FILE_CLOSE_AND_RESTORE: close_media(); break;
+    case ID_FILE_OPENDVDBD: open_dvd_dialog(); break;
+    case ID_FILE_SAVE_IMAGE: save_image_cmd(TRUE); break;
+    case ID_FILE_SAVE_IMAGE_AUTO: save_image_cmd(FALSE); break;
+    case ID_PLAY_REPEAT_AB_MARK_A: ab_mark(0); break;
+    case ID_PLAY_REPEAT_AB_MARK_B: ab_mark(1); break;
+    case ID_PLAY_REPEAT_AB:
+        if (g_abA >= 0 || g_abB >= 0)
+        {
+            g_abA = g_abB = -1;
+            ab_status();
+        }
+        else
+            osd("Set the repeat points with [ and ]");
+        break;
+    case ID_PLAY_INCAUDDELAY: g_audioDelay += 10; apply_audio_delay(TRUE); break;
+    case ID_PLAY_DECAUDDELAY: g_audioDelay -= 10; apply_audio_delay(TRUE); break;
+    case ID_COLOR_BRIGHTNESS_INC: color_step(0, 5); break;
+    case ID_COLOR_BRIGHTNESS_DEC: color_step(0, -5); break;
+    case ID_COLOR_CONTRAST_INC: color_step(1, 5); break;
+    case ID_COLOR_CONTRAST_DEC: color_step(1, -5); break;
+    case ID_COLOR_HUE_INC: color_step(2, 5); break;
+    case ID_COLOR_HUE_DEC: color_step(2, -5); break;
+    case ID_COLOR_SATURATION_INC: color_step(3, 5); break;
+    case ID_COLOR_SATURATION_DEC: color_step(3, -5); break;
+    case ID_COLOR_RESET: color_step(-1, 0); break;
+    case ID_NAVIGATE_TITLEMENU: dvd_cmd(D_MENU, DVD_MENU_Title); break;
+    case ID_NAVIGATE_ROOTMENU: dvd_cmd(D_MENU, DVD_MENU_Root); break;
+    case ID_NAVIGATE_SUBPICTUREMENU: dvd_cmd(D_MENU, DVD_MENU_Subpicture); break;
+    case ID_NAVIGATE_AUDIOMENU: dvd_cmd(D_MENU, DVD_MENU_Audio); break;
+    case ID_NAVIGATE_ANGLEMENU: dvd_cmd(D_MENU, DVD_MENU_Angle); break;
+    case ID_NAVIGATE_CHAPTERMENU: dvd_cmd(D_MENU, DVD_MENU_Chapter); break;
+    case ID_NAVIGATE_MENU_LEFT: dvd_cmd(D_SELECT, DVD_Relative_Left); break;
+    case ID_NAVIGATE_MENU_RIGHT: dvd_cmd(D_SELECT, DVD_Relative_Right); break;
+    case ID_NAVIGATE_MENU_UP: dvd_cmd(D_SELECT, DVD_Relative_Upper); break;
+    case ID_NAVIGATE_MENU_DOWN: dvd_cmd(D_SELECT, DVD_Relative_Lower); break;
+    case ID_NAVIGATE_MENU_ACTIVATE: dvd_cmd(D_ACTIVATE); break;
+    case ID_NAVIGATE_MENU_BACK: dvd_cmd(D_BACK); break;
+    case ID_NAVIGATE_MENU_LEAVE: dvd_cmd(D_RESUME); break;
     case ID_FILE_PROPERTIES:
         if (!g_file.empty())
             run_tool("DUSKINFO.EXE", g_file);
@@ -3322,6 +4406,8 @@ static void on_command(UINT id)
     case ID_STREAM_SUB_PREV: step_sub(-1); break;
     case ID_STREAM_SUB_ONOFF:
         g_subsOn = !g_subsOn;
+        if (g_dvd)
+            dvd_cmd(D_SUBSTATE, g_subsOn);
         apply_subs();
         osd(g_subsOn ? "Subtitles on" : "Subtitles off");
         break;
@@ -3343,7 +4429,12 @@ static void on_command(UINT id)
             play();
         break;
     case ID_PLAY_STOP:
-        if (g_control)
+        if (g_control && g_dvd)
+        {
+            pause(); // a DVD keeps its place: Play goes on from here
+            g_stoppedUI = TRUE;
+        }
+        else if (g_control)
         {
             // Like MPC-HC: pause at the start instead of stopping the graph,
             // so Play starts again at once (restarting a stopped graph took
@@ -3415,7 +4506,9 @@ static void on_graph_event()
     while (g_events && g_events->GetEvent(&code, &p1, &p2, 0) == S_OK)
     {
         g_events->FreeEventParams(code, p1, p2);
-        if (code == EC_COMPLETE)
+        if (g_dvd && code >= EC_DVD_DOMAIN_CHANGE && code <= EC_DVD_DOMAIN_CHANGE + 0x20)
+            dvd_event(code, p1);
+        else if (code == EC_COMPLETE)
         {
             end_of_file();
             update_ui();
@@ -3480,7 +4573,18 @@ static LRESULT CALLBACK video_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_ERASEBKGND:
         return 1;
+    case WM_LBUTTONDOWN:
+        // DVD menus: the navigator may still find a button under the pointer
+        if (g_dvd && dvd_in_menu())
+        {
+            LONGLONG wpos = (LONGLONG)((short)LOWORD(lp) & 0xFFFF) | ((LONGLONG)((short)HIWORD(lp) & 0xFFFF) << 16);
+            dvd_cmd(D_ACTIVATE_AT, 0, 0, wpos);
+            return 0;
+        }
+        break;
     case WM_LBUTTONDBLCLK:
+        if (dvd_in_menu())
+            return 0; // the first click pressed a button
         set_fullscreen(!g_fullscreen);
         return 0;
     case WM_RBUTTONUP: {
@@ -3640,6 +4744,22 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DUSK_STEPDONE:
         step_done();
         return 0;
+    case WM_DUSK_DVDFAIL: {
+        if (wp == 99)
+        {
+            osd("Use the arrow keys and Enter to choose in DVD menus");
+            return 0;
+        }
+        static const char *what[] = {"That menu", "Button", "Button", "Back", "Resume", "Button", "Button",
+                                     "Chapter", "Next chapter", "Previous chapter", "Seeking", "Audio track",
+                                     "Subtitles", "Subtitles"};
+        char t[96];
+        _snprintf(t, sizeof t, "%s: not available on this DVD here (0x%08lX)", wp < 14 ? what[wp] : "DVD",
+                  (unsigned long)lp);
+        t[sizeof t - 1] = 0;
+        osd(t);
+        return 0;
+    }
     case WM_DUSK_VIDEOEOS:
         g_videoEOS = TRUE;
         g_eosTicks = 0;
@@ -3705,6 +4825,8 @@ static LRESULT CALLBACK main_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             build_fav_menu();
         else if ((HMENU)wp == g_subMenu)
             build_sub_menu();
+        else if ((HMENU)wp == g_chapMenu)
+            build_chapter_menu();
         return 0;
     case WM_DESTROY:
         g_closing = TRUE;
@@ -3796,6 +4918,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     g_favMenu = find_submenu(g_menu, ID_FAVORITES_ADD);
     g_subMenu = find_submenu(g_menu, ID_SUBTITLES);
     g_filterMenu = find_submenu(g_menu, ID_FILTERS);
+    g_chapMenu = find_submenu(g_menu, ID_CHAPTERS);
     g_logo = (HBITMAP)LoadImageA(hi, MAKEINTRESOURCEA(IDB_LOGO), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
     // MPC-HC's right-click menu, in its order, with the items Dusk Player has.
     // Its submenus are the main menu's own, so checks and lists stay in step.
@@ -3805,6 +4928,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
         HMENU volume = find_submenu(g_menu, ID_VOLUME_UP);
         HMENU repeat = CreatePopupMenu(), rate = CreatePopupMenu();
         AppendMenuA(repeat, MF_STRING, ID_PLAY_REPEAT_ONEFILE, "Repeat &File");
+        AppendMenuA(repeat, MF_STRING, ID_PLAY_REPEAT_AB_MARK_A, "Set Repeat Point &A\t[");
+        AppendMenuA(repeat, MF_STRING, ID_PLAY_REPEAT_AB_MARK_B, "Set Repeat Point &B\t]");
+        AppendMenuA(repeat, MF_STRING, ID_PLAY_REPEAT_AB, "A-B Re&peat");
         AppendMenuA(rate, MF_STRING, ID_PLAY_DECRATE, "&Decrease Rate\tCtrl+Down");
         AppendMenuA(rate, MF_STRING, ID_PLAY_INCRATE, "&Increase Rate\tCtrl+Up");
         AppendMenuA(rate, MF_STRING, ID_PLAY_RESETRATE, "R&eset Rate\tCtrl+R");
@@ -3861,6 +4987,22 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmd, int show)
     MSG m;
     while (GetMessageA(&m, NULL, 0, 0) > 0)
     {
+        if (m.message == WM_KEYDOWN && m.hwnd != g_plbox && (m.hwnd == g_main || IsChild(g_main, m.hwnd)) &&
+            !(GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_SHIFT) & 0x8000) && dvd_in_menu())
+        {
+            int cmd = m.wParam == VK_LEFT ? DVD_Relative_Left : m.wParam == VK_RIGHT ? DVD_Relative_Right
+                    : m.wParam == VK_UP ? DVD_Relative_Upper : m.wParam == VK_DOWN ? DVD_Relative_Lower : -1;
+            if (cmd >= 0)
+            {
+                dvd_cmd(D_SELECT, cmd);
+                continue;
+            }
+            if (m.wParam == VK_RETURN)
+            {
+                dvd_cmd(D_ACTIVATE);
+                continue;
+            }
+        }
         if (!TranslateAcceleratorA(g_main, acc, &m))
         {
             TranslateMessage(&m);

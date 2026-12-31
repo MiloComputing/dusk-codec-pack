@@ -293,6 +293,11 @@ GetMediaType (F800/07E0/001F) and RGB565LE vs BE in convert_generic.cpp.
 
 ## 8. Known open items
 
+- DVD (0.1.35): after a jump into the middle of a title the picture froze
+  on the VM while the navigator's time and sound ran on (TESTING.TXT,
+  fortieth run). Test on real hardware first. Menu buttons by mouse are
+  deliberately unsupported (IBasicVideo brings a Macrovision demand).
+
 - Two unexplained VMM blue screens (runs 12 and 16). Not reproduced since.
   Watch for them in stress runs; capture the full text.
 - Status time rounds down (shows 00:00:14 at the end of a 15 s clip).

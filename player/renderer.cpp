@@ -1,6 +1,7 @@
 // Dusk Player's GDI video renderer. See renderer.h.
 #include "renderer.h"
 #include <dvdmedia.h>
+#include <math.h>
 
 static const GUID CLSID_DuskRenderer = {0x3c1f5a7e, 0x2b6d, 0x4e8a, {0x9d, 0x41, 0x7a, 0x52, 0x0e, 0x6b, 0x13, 0xd9}};
 
@@ -8,8 +9,11 @@ CDuskRenderer::CDuskRenderer(HWND video, HWND notify, HRESULT *phr)
     : CBaseVideoRenderer(CLSID_DuskRenderer, NAME("Dusk Video Renderer"), NULL, phr), m_video(video),
       m_notify(notify), m_arx(0), m_ary(0), m_mode(0), m_fixx(4), m_fixy(3), m_frame(NULL), m_frameSize(0),
       m_haveFrame(FALSE), m_lastFrameTick(0), m_mediaPos(0), m_flushes(0), m_posValid(FALSE), m_stepping(FALSE), m_skipFirst(FALSE), m_lastStart(0), m_stepFrom(0),
-      m_subs(NULL), m_subDelay(0), m_memDC(NULL), m_memBmp(NULL), m_memOld(NULL), m_memW(0), m_memH(0)
+      m_subs(NULL), m_subDelay(0), m_memDC(NULL), m_memBmp(NULL), m_memOld(NULL), m_memW(0), m_memH(0),
+      m_bri(0), m_con(0), m_hue(0), m_sat(0), m_adjOn(FALSE), m_matOn(FALSE), m_adj(NULL), m_adjSize(0)
 {
+    for (int i = 0; i < 256; i++)
+        m_lut[i] = (BYTE)i;
     ZeroMemory(&m_bih, sizeof m_bih);
     SetRectEmpty(&m_src);
 }
@@ -18,6 +22,8 @@ CDuskRenderer::~CDuskRenderer()
 {
     if (m_frame)
         HeapFree(GetProcessHeap(), 0, m_frame);
+    if (m_adj)
+        HeapFree(GetProcessHeap(), 0, m_adj);
     if (m_memDC)
     {
         SelectObject(m_memDC, m_memOld);
@@ -150,6 +156,8 @@ HRESULT CDuskRenderer::DoRenderSample(IMediaSample *pSample)
         {
             CopyMemory(m_frame, data, n);
             m_haveFrame = TRUE;
+            if (m_adjOn)
+                Adjust();
         }
     }
     HDC hdc = GetDC(m_video);
@@ -303,7 +311,7 @@ void CDuskRenderer::Draw(HDC hdc)
             m_memH = dh;
         }
         SetStretchBltMode(m_memDC, COLORONCOLOR);
-        StretchDIBits(m_memDC, 0, 0, dw, dh, m_src.left, sy, sw, sh, m_frame, (BITMAPINFO *)&m_bih, DIB_RGB_COLORS,
+        StretchDIBits(m_memDC, 0, 0, dw, dh, m_src.left, sy, sw, sh, Picture(), (BITMAPINFO *)&m_bih, DIB_RGB_COLORS,
                       SRCCOPY);
         RECT area = {0, 0, dw, dh};
         m_subs->Draw(m_memDC, area, m_mediaPos - m_subDelay);
@@ -311,7 +319,7 @@ void CDuskRenderer::Draw(HDC hdc)
         return;
     }
     SetStretchBltMode(hdc, COLORONCOLOR); // HALFTONE does not exist on 9x
-    StretchDIBits(hdc, dst.left, dst.top, dw, dh, m_src.left, sy, sw, sh, m_frame, (BITMAPINFO *)&m_bih,
+    StretchDIBits(hdc, dst.left, dst.top, dw, dh, m_src.left, sy, sw, sh, Picture(), (BITMAPINFO *)&m_bih,
                   DIB_RGB_COLORS, SRCCOPY);
 }
 
@@ -347,4 +355,148 @@ BOOL CDuskRenderer::HasFrame()
 {
     CAutoLock l(&m_lock);
     return m_haveFrame;
+}
+
+// ---- colour controls ----
+// Brightness and contrast work on each channel through a table (cheap on a
+// Pentium III); hue and saturation turn and scale the colour around the grey
+// of the same brightness (BT.601 weights), one 3x3 matrix per pixel, only
+// while one of them is in use.
+void CDuskRenderer::SetColor(int brightness, int contrast, int hue, int saturation)
+{
+    {
+        CAutoLock l(&m_lock);
+        m_bri = brightness;
+        m_con = contrast;
+        m_hue = hue;
+        m_sat = saturation;
+        double c = (contrast + 100) / 100.0, b = brightness * 1.28;
+        for (int i = 0; i < 256; i++)
+        {
+            double v = (i - 128) * c + 128 + b;
+            m_lut[i] = (BYTE)(v < 0 ? 0 : v > 255 ? 255 : (int)(v + 0.5));
+        }
+        m_matOn = hue != 0 || saturation != 0;
+        if (m_matOn)
+        {
+            const double wr = 0.299, wg = 0.587, wb = 0.114;
+            double a = hue * 3.14159265358979 / 180, sa = (saturation + 100) / 100.0;
+            double cs = cos(a) * sa, sn = sin(a) * sa;
+            // each column: where a pure red, green or blue input goes
+            for (int k = 0; k < 3; k++)
+            {
+                double r = k == 0, g = k == 1, bl = k == 2;
+                double y = wr * r + wg * g + wb * bl, u = bl - y, v = r - y;
+                double u2 = u * cs - v * sn, v2 = u * sn + v * cs;
+                double ro = y + v2, bo = y + u2, go = y - (wr * v2 + wb * u2) / wg;
+                m_mat[0 + k] = (int)(ro * 65536 + (ro < 0 ? -0.5 : 0.5));
+                m_mat[3 + k] = (int)(go * 65536 + (go < 0 ? -0.5 : 0.5));
+                m_mat[6 + k] = (int)(bo * 65536 + (bo < 0 ? -0.5 : 0.5));
+            }
+        }
+        m_adjOn = brightness || contrast || m_matOn;
+        if (m_adjOn && m_haveFrame)
+            Adjust();
+    }
+    InvalidateRect(m_video, NULL, FALSE);
+}
+
+static inline BYTE clamp8(int v)
+{
+    return (BYTE)(v < 0 ? 0 : v > 255 ? 255 : v);
+}
+
+void CDuskRenderer::Adjust() // m_lock held
+{
+    if (!m_frame || !m_frameSize)
+        return;
+    if (m_adjSize < m_frameSize)
+    {
+        if (m_adj)
+            HeapFree(GetProcessHeap(), 0, m_adj);
+        m_adj = (BYTE *)HeapAlloc(GetProcessHeap(), 0, m_frameSize);
+        m_adjSize = m_adj ? m_frameSize : 0;
+        if (!m_adj)
+            return;
+    }
+    int bpp = m_bih.biBitCount / 8, width = m_bih.biWidth;
+    int height = m_bih.biHeight < 0 ? -m_bih.biHeight : m_bih.biHeight;
+    DWORD stride = ((width * bpp) + 3) & ~3u;
+    const BYTE *lut = m_lut;
+    const int *m = m_mat;
+    for (int y = 0; y < height; y++)
+    {
+        const BYTE *s = m_frame + y * stride;
+        BYTE *d = m_adj + y * stride;
+        if (!m_matOn)
+        {
+            for (int x = 0; x < width; x++, s += bpp, d += bpp)
+            {
+                d[0] = lut[s[0]];
+                d[1] = lut[s[1]];
+                d[2] = lut[s[2]];
+            }
+            continue;
+        }
+        for (int x = 0; x < width; x++, s += bpp, d += bpp)
+        {
+            int b = lut[s[0]], g = lut[s[1]], r = lut[s[2]];
+            d[2] = clamp8((m[0] * r + m[1] * g + m[2] * b + 32768) >> 16);
+            d[1] = clamp8((m[3] * r + m[4] * g + m[5] * b + 32768) >> 16);
+            d[0] = clamp8((m[6] * r + m[7] * g + m[8] * b + 32768) >> 16);
+        }
+    }
+}
+
+const BYTE *CDuskRenderer::Picture() // m_lock held
+{
+    return m_adjOn && m_adj ? m_adj : m_frame;
+}
+
+BOOL CDuskRenderer::GrabFrame(BYTE **rgb, int *w, int *h)
+{
+    CAutoLock l(&m_lock);
+    *rgb = NULL;
+    if (!m_haveFrame || !m_frame)
+        return FALSE;
+    const BYTE *pic = Picture();
+    int bpp = m_bih.biBitCount / 8;
+    int height = m_bih.biHeight < 0 ? -m_bih.biHeight : m_bih.biHeight;
+    DWORD stride = ((m_bih.biWidth * bpp) + 3) & ~3u;
+    int sw = m_src.right - m_src.left, sh = m_src.bottom - m_src.top;
+    if (sw <= 0 || sh <= 0)
+        return FALSE;
+    // the width the picture is shown at for this height
+    int ax = m_mode == 1 ? m_fixx : m_arx, ay = m_mode == 1 ? m_fixy : m_ary;
+    int ow = sw;
+    if (m_mode != 2 && ax > 0 && ay > 0)
+        ow = MulDiv(sh, ax, ay);
+    if (ow < 1 || ow > 8192)
+        ow = sw;
+    DWORD ostride = (DWORD)ow * 3;
+    BYTE *out = (BYTE *)HeapAlloc(GetProcessHeap(), 0, ostride * sh);
+    if (!out)
+        return FALSE;
+    for (int y = 0; y < sh; y++)
+    {
+        int row = m_bih.biHeight > 0 ? height - 1 - (m_src.top + y) : m_src.top + y;
+        const BYTE *s = pic + row * stride + m_src.left * bpp;
+        BYTE *d = out + y * ostride;
+        for (int x = 0; x < ow; x++, d += 3)
+        {
+            // linear between the two nearest source pixels, 8-bit fraction
+            int fx = ow == sw ? x << 8 : (int)(((LONGLONG)x * 2 + 1) * sw * 128 / ow) - 128;
+            if (fx < 0)
+                fx = 0;
+            int x0 = fx >> 8, f = fx & 255, x1 = x0 + 1 < sw ? x0 + 1 : x0;
+            const BYTE *p0 = s + x0 * bpp, *p1 = s + x1 * bpp;
+            d[0] = (BYTE)((p0[2] * (256 - f) + p1[2] * f) >> 8); // R
+            d[1] = (BYTE)((p0[1] * (256 - f) + p1[1] * f) >> 8);
+            d[2] = (BYTE)((p0[0] * (256 - f) + p1[0] * f) >> 8);
+        }
+    }
+    *rgb = out;
+    *w = ow;
+    *h = sh;
+    return TRUE;
 }
